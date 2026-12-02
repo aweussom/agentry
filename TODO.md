@@ -294,6 +294,41 @@
       the repeated spawn is removed and input context fell substantially.
       See `archive/CLAUDE-STARTUP-2026-09-23.md` and
       `_bench/claude_startup_bench.py` for measurements and limitations.
+- [ ] (copilot) Account-wide quota readout. README says the plan meter
+      "isn't in any public API". magpie reads it from the internal, undocumented
+      `GET https://api.github.com/copilot_internal/user` with the GitHub
+      token: `quota_snapshots` (chat, completions, premium_interactions),
+      `quota_reset_date_utc`, plan (magpie
+      `internal/provider/subscription_usage.go`, `copilotSubscriptionUsage`).
+      Unverified here: whether the snapshots mean anything under AI-credits
+      billing, and where the Copilot CLI keeps its token on Windows. One real
+      call before building; it is internal and can change without notice.
+- [ ] (copilot) Back off on a GitHub terms-of-service refusal. A 403/429
+      whose body says "For more on scraping GitHub" / "Terms of Service" /
+      "rate limit" is the account's use being refused, not its token;
+      GitHub Security suspends Copilot for scripted or heavy use (magpie
+      `internal/provider/copilot_tos.go`, citing copilot-api#84). agentry
+      is always on and LAN-served, so check that it doesn't retry such a
+      refusal: hold for `Retry-After`, the rate-limit reset, or an hour,
+      and log it as a terms refusal, not as a lapsed login.
+- [ ] (claude) Quota without `claude-code-quota`. magpie runs
+      `claude -p /usage`, which Claude Code answers itself without a model
+      call, and parses its lines (`internal/provider/claude_usage_cli.go`);
+      it also reads the 5-hour / weekly windows from the stream's
+      `rate_limit_event` (`claude_limits.go`). Notes from there: the 5-hour
+      window is missing (null) until it has started, and on Claude Code
+      2.1.327 `/usage` makes two rounds of requests to Anthropic first, so
+      it took 0.3 s to 18 s; a 20 s timeout killed reads on a slow network.
+      Check whether the persistent stream-JSON worker can answer `/usage`
+      itself, between tasks.
+- [ ] (agy) Recognise a used-up quota. agy 1.5.21 ends the turn and logs
+      `transport error (ResourceExhausted, HTTP 429): Individual quota
+      reached. ... Resets in 95h50m36s.` (magpie
+      `internal/provider/agy_acp.go`). Check what agentry's ACP client sees
+      for it, and surface it as a 429 with the reset time instead of a
+      generic failure. Also from there: a running `agy acp` keeps the
+      account it started with and writes that account's renewed token back
+      over a later sign-in switch, so restart the worker after a switch.
 
 ## Research / evaluation
 
