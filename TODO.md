@@ -382,6 +382,51 @@
       not visibly dent the quota.
       Not yet probed: an MCP server over HTTP (initialize advertised no
       mcpCapabilities), calls longer than a minute, and Hermes itself.
+      Hermes side, read 2026-12-05 (clones in D:\develweussom\python:
+      hermes-agent 081854ff, hermes-antigravity-oauth e4d0752):
+      - A model provider is a `ProviderProfile` registered from
+        `$HERMES_HOME/plugins/model-providers/<name>/__init__.py` (plus
+        `plugin.yaml`, `kind: model-provider`). `auth_type=
+        "external_process"` profiles return a client object whose
+        `chat.completions.create(model, messages, tools, stream, ...)`
+        answers OpenAI-shaped, `tool_calls` included. Hermes runs the
+        tools under its own approval policy and calls again with the
+        whole history plus `role: "tool"` results. The client sees no
+        Hermes session id (only messages/tools/model).
+      - Hermes already ships a generic `agent/acp_client.py` (`ACPClient`)
+        for ACP CLIs: a new process and session per request, the whole
+        conversation flattened into one prompt, tools rendered as text and
+        calls parsed back out of `<tool_call>{...}</tool_call>` blocks,
+        `mcpServers: []`, every permission request "cancelled", fs
+        requests served inside the cwd.
+      - hermes-antigravity-oauth drives `agy -p --output-format
+        stream-json` (not ACP): GEMINI.md for the system prompt, agy's
+        native tool events mapped by name onto Hermes tools, then the agy
+        process is killed (their issue #19 is that map going stale).
+      Design for ours (`agy acp`, lean agent, Hermes' tools over MCP):
+      1. Persistent `agy acp --agent hermes`; agent body = Hermes' system
+         prompt, `tools: []`; the hook allows only `mcp_hermes_*`.
+      2. Each tools list is served by the plugin's own MCP server
+         (`mcpServers` on session/new); agy's permission requests are
+         answered "allow" (approval is Hermes' job, after the round trip).
+      3. A suspended turn instead of a flattened history: when agy calls
+         `mcp_hermes_<tool>`, hold that `tools/call` open, return the
+         call(s) to Hermes as `tool_calls`; when Hermes' next request
+         brings the `role: "tool"` results, answer the held calls with
+         them and stream agy's continuation as that request's completion.
+         Parallel calls: agy sent four within ~1 s from one model step;
+         batch them by a short quiet window after the last permission
+         request.
+      4. Session mapping without a session id: key agy sessions by a hash
+         of the message history already sent; a request whose messages
+         extend a known history continues that session (send only the
+         new user text or the tool results); anything else (compression,
+         edited history, a fresh chat) opens a new session with the
+         history flattened once.
+      Open before writing it: how long agy holds an MCP call open (human
+      approval can take minutes; 20 s worked), what agy does with a
+      session/cancel while a call is held, and whether Hermes ever sends
+      tool results out of order or partially.
 - [x] (agy) Run as a lean custom agent (2026-12-05, branch `agy-lean-agent`).
       `agy acp --agent agentry --log-file <gemini-dir>/antigravity-cli/log/
       agentry-acp.log`, with `<gemini-dir>/agents/agentry.md`
