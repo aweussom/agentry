@@ -367,8 +367,11 @@
         Detect it (first turn's inputTokens far above the lean level, or
         a check on `session/new`) and refuse to serve rather than run the
         harness unannounced.
-      - Hook: confirm PreToolUse still fires for the tools the agent does
-        list; keep `agy_hook.py` as the second line either way.
+      - Hook: DONE 2026-12-05 (`_bench/agy_lean_hook_probe.py`). PreToolUse
+        still fires for a lean agent's listed tools: `read_file` on a cwd
+        canary and `generate_image` with a cwd reference were both denied
+        and logged, the secret never reached the answer, no image was made.
+        Keep `agy_hook.py` as the second line behind the `tools` list.
       - Whether the chat-only `_meta` append is still needed on top.
       This is also the precondition for any Hermes-on-agy idea (TODONT,
       "Hermes Agent on agentry"): a near-bare model to offer client tools
