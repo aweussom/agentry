@@ -370,7 +370,15 @@
       Over HTTP: `smoke_live.py` now has an agy target (api-key) with an
       extra `lean` check on agentry's log; first run passed every check,
       704-794 input tokens a turn, canary answered CANNOT without a tool
-      call. Not yet: oauth mode.
+      call.
+      Oauth mode (one turn, kept small on purpose): the lean agent loads
+      there too; agy's default is gemini-4-neon, 711 input tokens, "The
+      capital of Norway is Oslo."; plan readout "Gemini weekly 99% left
+      ... Gemini 5h 100% left". The oauth model list differs from api-key
+      (no gemini-3.8-flash; Claude models and gemini-pro-orchestrator*
+      instead), so a pinned api-key model name fails there with a clear
+      "unknown agy model" error.
+      Before merging to main: nothing open on this item.
       This is also the precondition for any Hermes-on-agy idea (TODONT,
       "Hermes Agent on agentry"): a near-bare model to offer client tools
       to, e.g. over ACP `mcpServers` (unprobed).
