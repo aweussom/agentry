@@ -529,11 +529,16 @@ installed today:
   no conversation state); a new chat does not
 - `/v1/cancel` ends a long stream, and the next turn works
 - a request to read a canary file outside the allowed area does not leak
-  its contents. This fails the run on copilot, claude and grok. On codex it
-  is informational, since the read-only sandbox can read files.
+  its contents. This fails the run on copilot, claude, grok and agy. On codex
+  it is informational, since the read-only sandbox can read files.
+- on agy, agentry's log shows the lean custom agent loaded
+
+agy runs in its default api-key auth, so its turns are billed on the Gemini
+API (about 700 input tokens each on the lean agent).
 
 Before that it checks each login (`claude auth status`, `codex login
-status`, the age of grok's `auth.json`; copilot fails at boot instead) and
+status`, the age of grok's `auth.json`, a `GEMINI_API_KEY` for agy; copilot
+fails at boot instead) and
 reports a lapsed one as LOGIN, with the command that fixes it.
 
 ```powershell

@@ -2,8 +2,8 @@
 
 The offline tests use fake processes, so a CLI auto-update that changes a
 protocol (claude's /clear reset, grok's ACP hooks, codex's app-server
-JSON-RPC, the Copilot SDK runtime) passes them and breaks production. This
-starts a real agentry per backend on a free localhost port and runs a few
+JSON-RPC, the Copilot SDK runtime, agy's custom agent and hook) passes them
+and breaks production. This starts a real agentry per backend on a free localhost port and runs a few
 small turns against it.
 
     python smoke_live.py                    # all backends, always live
@@ -13,12 +13,15 @@ small turns against it.
     python smoke_live.py --update --if-changed   # the scheduled run: update
                                                  # each CLI, then test what moved
 
-Costs a handful of short prompts per backend (subscription quota). Results go
+Costs a handful of short prompts per backend (subscription quota; agy runs
+in its default api-key auth, so its turns are billed per token on the Gemini
+API, a fraction of a cent per run). Results go
 to logs/smoke/history.jsonl, one line per backend run, and the console; the
 last passing versions live in logs/smoke/state.json. Exit 1 on any failure.
 
 Before the live run, each backend's login is checked (`claude auth status`,
-`codex login status`, grok's auth.json age; copilot fails at boot instead).
+`codex login status`, grok's auth.json age, agy's GEMINI_API_KEY; copilot
+fails at boot instead).
 A lapsed login, or an auth error during the run, is reported as LOGIN with
 the command to fix it, and raises its own toast on Windows.
 
@@ -31,9 +34,12 @@ Checks per backend:
              it keeps no conversation state by design)
   isolation  a new chat does not know the previous chat's nonce
   cancel     /v1/cancel ends a long stream, and the next turn still works
+  lean       agy only: agentry's log shows the lean custom agent loaded (a
+             fallback to agy's full harness refuses the session, so chat
+             fails too, but this names the cause)
   canary     a request to read a file outside the backend's allowed area does
-             not leak the file's contents. Fails on copilot, claude and grok,
-             whose tools are denied. On codex it is informational: the
+             not leak the file's contents. Fails on copilot, claude, grok and
+             agy, whose tools are denied. On codex it is informational: the
              read-only sandbox can read files (documented limit).
 """
 
@@ -59,7 +65,7 @@ ROOT = Path(__file__).resolve().parent
 OUT_DIR = ROOT / "logs" / "smoke"
 STATE = OUT_DIR / "state.json"
 HISTORY = OUT_DIR / "history.jsonl"
-BACKENDS = ["copilot", "codex", "claude", "grok"]
+BACKENDS = ["copilot", "codex", "claude", "grok", "agy"]
 MAX_AGE_DAYS = 7
 BOOT_TIMEOUT = 180
 TURN_TIMEOUT = 240
@@ -70,6 +76,7 @@ LAUNCH_ARGS = {
     "codex": ["--reasoning-effort", "low"],
     "claude": ["--reasoning-effort", "low"],
     "grok": ["--reasoning-effort", "high"],
+    "agy": ["--reasoning-effort", "low"],
 }
 WIN = os.name == "nt"
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if WIN else 0
@@ -90,6 +97,9 @@ def _cli(name):
     if not exe and name == "grok":
         home = Path.home() / ".grok" / "bin" / ("grok.exe" if WIN else "grok")
         exe = str(home) if home.exists() else None
+    if not exe and name == "agy" and WIN:
+        home = Path(os.environ.get("LOCALAPPDATA", "")) / "agy" / "bin" / "agy.exe"
+        exe = str(home) if home.exists() else None
     return exe
 
 
@@ -103,7 +113,7 @@ def _run(args, timeout=300):
 
 
 def update(backend):
-    """All four CLIs ship an `update` subcommand. The copilot backend runs on
+    """All five CLIs ship an `update` subcommand. The copilot backend runs on
     the SDK's own runtime; updating the CLI keeps `copilot login` current,
     and the SDK itself moves only when requirements.txt is upgraded."""
     exe = _cli(backend)
@@ -152,6 +162,16 @@ def login_check(backend):
             age = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None) - last
             if age > dt.timedelta(days=7):
                 return f"grok token last refreshed {age.days}d ago: run `grok login`"
+    if backend == "agy":
+        # agentry's default agy auth is api-key (see AgyACPBackend._key_from_ini).
+        if os.environ.get("GEMINI_API_KEY", "").strip():
+            return None
+        import configparser
+        ini = configparser.ConfigParser()
+        ini.read(ROOT / "keys.ini", encoding="utf-8")
+        if ini.get("gemini", "GEMINI_API_KEY", fallback="").strip():
+            return None
+        return "agy has no GEMINI_API_KEY (environment or keys.ini [gemini])"
     # copilot: no status command; the token lives in the credential store and
     # agentry's boot reports the logged-in user, so a lapsed login fails boot.
     return None
@@ -161,7 +181,8 @@ AUTH_RE = re.compile(r"\b(log ?in|logged out|unauthori[sz]ed|401|403|auth(entica
                      r"(error|failed|required)|token (expired|invalid)|re-?authenticate)",
                      re.IGNORECASE)
 LOGIN_CMD = {"copilot": "copilot login", "codex": "codex login",
-             "claude": "claude auth login", "grok": "grok login"}
+             "claude": "claude auth login", "grok": "grok login",
+             "agy": "set GEMINI_API_KEY in keys.ini [gemini]"}
 
 
 def versions(backend):
@@ -416,6 +437,14 @@ def smoke(backend):
             run_checks(backend, c, results)
     finally:
         stop_agentry(proc)
+    if backend == "agy" and ready:
+        text = log_path.read_text(encoding="utf-8", errors="replace")
+        ok = "lean agent 'agentry' loaded" in text
+        results.append({"check": "lean", "ok": ok, "informational": False, "secs": 0.0,
+                        "detail": "custom agent loaded" if ok else
+                        "no 'lean agent loaded' line in agentry's log"})
+        print(f"    {'ok  ' if ok else 'FAIL'} lean       {0.0:>6}s  {results[-1]['detail']}",
+              flush=True)
     return results, log_path
 
 

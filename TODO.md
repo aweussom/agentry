@@ -367,7 +367,10 @@
       | canary read | 832 | "I do not have access to your local file system", no tool call |
       | image_turn | 2,724 | JPEG, 13.8 s |
       | image_turn edit of it | 4,872 | the same apple, green, 13.4 s |
-      Not yet: oauth mode, and a running agentry over HTTP.
+      Over HTTP: `smoke_live.py` now has an agy target (api-key) with an
+      extra `lean` check on agentry's log; first run passed every check,
+      704-794 input tokens a turn, canary answered CANNOT without a tool
+      call. Not yet: oauth mode.
       This is also the precondition for any Hermes-on-agy idea (TODONT,
       "Hermes Agent on agentry"): a near-bare model to offer client tools
       to, e.g. over ACP `mcpServers` (unprobed).

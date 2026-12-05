@@ -63,8 +63,9 @@ when an existing instance is running. Manually check UI changes in the browser.
 
 `smoke_live.py` is the live drift check: a real agentry per backend on a
 free localhost port, short turns, cancel, chat isolation and a canary file
-read that must be refused (informational on codex). It uses subscription
-quota and needs every CLI logged in. A daily Task Scheduler entry
+read that must be refused (informational on codex), and on agy a check
+that the lean custom agent loaded. It uses subscription quota (agy: api-key
+auth, billed per token) and needs every CLI logged in. A daily Task Scheduler entry
 (`agentry-smoke`) runs it with `--update --if-changed`; results are in
 `logs/smoke/`. Run it after changing a backend's transport, and treat a
 pass there, not the pinned versions above, as the current validation.
