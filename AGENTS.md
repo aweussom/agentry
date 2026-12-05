@@ -229,7 +229,10 @@ baseline, with a fresh throwaway runtime every 15 minutes to bypass the
 runtime's quota cache. Preserve the distinction between account estimates,
 local usage, and this-run usage. Codex credits are a dated token-rate estimate
 that excludes full image cost; Claude passively reads an externally refreshed
-quota cache. Do not present historical rates or probe results as current facts.
+quota cache. agy in oauth mode reads plan windows from `agy usage --json` on a
+5-minute TTL, never `agy -p /usage` (a model turn on 1.5.25); api-key mode
+shows this-run tokens only. Do not present historical rates or probe results
+as current facts.
 
 Consult `TODONT.md` before revisiting intentionally deferred features, checking
 historical notes against the current implementation.

@@ -35,6 +35,22 @@ MODELS = [{"modelId": f"{base}-{lv}", "name": f"{name} ({lv.title()})"}
 
 JPEG = b"\xff\xd8\xff\xc0\x00\x11\x08\x04\x00\x04\x00" + b"\x00" * 64
 
+# `agy usage --json` on agy 1.5.25 (2026-12-05), descriptions trimmed.
+USAGE_OK = {
+    "conversation_id": "", "status": "SUCCESS", "num_turns": 0,
+    "command": {"name": "usage", "data": {"groups": [
+        {"name": "Gemini Models", "buckets": [
+            {"id": "gemini-weekly", "window": "weekly",
+             "remaining_fraction": 0.9945108890533447, "reset_time": "2026-12-12T08:59:24Z"},
+            {"id": "gemini-5h", "window": "5h",
+             "remaining_fraction": 0.9780434370040894, "reset_time": "2026-12-05T13:59:24Z"}]},
+        {"name": "Claude and GPT models", "buckets": [
+            {"id": "3p-weekly", "window": "weekly", "remaining_fraction": 1,
+             "reset_time": "1970-01-01T00:00:00Z"},
+            {"id": "3p-5h", "window": "5h", "remaining_fraction": 1,
+             "reset_time": "1970-01-01T00:00:00Z"}]}]}},
+}
+
 
 class Pipe:
     def __init__(self):
@@ -413,6 +429,52 @@ class AgyBackendTests(unittest.TestCase):
         self.collect(b.prompt("x"))
         replies = [m for m in self.proc.received if m.get("id") == 9001]
         self.assertEqual(replies[0]["result"], {"outcome": {"outcome": "cancelled"}})
+
+    # -- plan quota (`agy usage --json`) --
+
+    def test_auto_update_disabled_in_child_env(self):
+        self.make()
+        self.assertEqual(self.env["AGY_CLI_DISABLE_AUTO_UPDATE"], "true")
+
+    def test_plan_usage_parses_and_skips_untouched_buckets(self):
+        windows = AgyACPBackend._parse_plan_usage(json.dumps(USAGE_OK))
+        self.assertEqual([w[:3] for w in windows],
+                         [("Gemini", "weekly", 99), ("Gemini", "5h", 98),
+                          ("Claude/GPT", "weekly", 100), ("Claude/GPT", "5h", 100)])
+        self.assertEqual(windows[1][3].year, 2026)
+        self.assertIsNone(windows[2][3], "epoch reset_time means untouched")
+        b = self.make(auth="oauth")
+        b._plan = windows
+        b._plan_at = time.monotonic()       # fresh: no refresh thread
+        status = b.quota_status()
+        self.assertTrue(status.startswith("agy plan | Gemini weekly 99% left (resets "))
+        self.assertIn("Gemini 5h 98% left", status)
+        self.assertNotIn("Claude/GPT", status)
+
+    def test_plan_usage_rejects_a_model_turn_and_garbage(self):
+        # agy -p /usage on 1.5.25 ran a model turn; that must never parse.
+        turn = dict(USAGE_OK, num_turns=1)
+        self.assertIsNone(AgyACPBackend._parse_plan_usage(json.dumps(turn)))
+        self.assertIsNone(AgyACPBackend._parse_plan_usage(json.dumps(dict(USAGE_OK, status="ERROR"))))
+        self.assertIsNone(AgyACPBackend._parse_plan_usage("not json"))
+        self.assertIsNone(AgyACPBackend._parse_plan_usage(json.dumps(
+            dict(USAGE_OK, command={"name": "usage", "data": {"groups": [
+                {"name": "Gemini Models", "buckets": [{"remaining_fraction": True}]}]}}))))
+
+    def test_plan_usage_only_fetched_in_oauth_mode(self):
+        with patch.object(AgyACPBackend, "_fetch_plan_usage") as fetch:
+            b = self.make()
+            self.assertIsNone(b.quota_status())
+            fetch.assert_not_called()
+
+    def test_plan_refresh_failure_keeps_last_value(self):
+        b = self.make(auth="oauth")
+        b._plan = [("Gemini", "5h", 50, None)]
+        with patch.object(AgyACPBackend, "_fetch_plan_usage", side_effect=OSError("boom")):
+            b._refresh_plan()
+        self.assertEqual(b._plan, [("Gemini", "5h", 50, None)])
+        self.assertFalse(b._plan_busy)
+        self.assertGreater(b._plan_at, 0)
 
 
 class AgyHookTests(unittest.TestCase):

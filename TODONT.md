@@ -259,3 +259,31 @@ agy's subagent wait, brain-dir polling and PreToolUse hook for image work.
 
 Re-evaluate if: Google ships subscription-backed (OAuth) access through it
 with terms that permit third-party clients. Until then agy stays as is.
+
+## `agy -p /usage` for agy's plan quota
+
+Idea: hermes-antigravity-oauth (`usage.py`) reads agy quota with
+`agy -p /usage --output-format json`, claimed answered by agy itself without
+a model turn since 1.1.11.
+
+**Verdict:** don't. Use the `agy usage --json` subcommand (1.5.22+).
+
+**Why not:** on agy 1.5.25 (2026-12-05) print mode sent "/usage" to the
+model as a prompt: `num_turns: 1`, 14,674 tokens, then a 15 s print timeout.
+Every refresh would spend plan quota. `agy usage --json` answered the same
+`command.data` payload in 2.9 s with `num_turns: 0`. The parser still
+rejects `num_turns != 0` in case a future agy regresses the same way.
+
+## Intercepting agy's native tool events instead of a PreToolUse hook
+
+Idea (hermes-antigravity-oauth, `stream.py` / `native_tools.py`): watch
+print-mode `step_update` events, translate known native tools for the
+client, and kill agy when one appears.
+
+**Verdict:** weaker than agentry's hook; not adopted (read, not run).
+
+**Why not:** it fails open. A tool the translator doesn't know isn't
+blocked by anything, and the event arrives after agy has started the call.
+Their own issue #19: agy 1.4+ renamed the file tools and the bridge missed
+them. agentry's `agy_hook.py` denies by default and agy fails closed on a
+missing, slow or garbage hook (probed on 1.5.9).

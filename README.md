@@ -149,8 +149,12 @@ Gemini bases. The AI Pro login offered `claude-opus-5-5`,
 `claude-sonnet-5-5`, `gemini-3.8-flash`, `gemini-4-argon` (agy's default),
 `gemini-4-hydrogen`, `gemini-pro-orchestrator-g1-pro` and `gpt-oss-120b`.
 Chat on argon and sonnet and one image generation worked on that login. The
-Claude models take low, medium and high. agentry gets no quota readout over
-ACP on either auth, only the per-turn token counts.
+Claude models take low, medium and high. ACP itself carries only per-turn
+token counts. In `oauth` mode the console keepalive also shows the plan's
+5-hour and weekly windows per model group from `agy usage --json` (agy
+1.5.22+, no model turn, refreshed every 5 minutes). That subcommand has no
+`--gemini-dir`: it reads the machine's agy login, which on Windows is the
+Credential Manager entry `gemini:antigravity`.
 
 Each mode runs in its own gemini dir under the home directory
 (`.gemini-agentry-api-key`, `.gemini-agentry-oauth`). agy falls back to a
@@ -649,6 +653,7 @@ are from the same day and will drift.
 | [`caozhiyuan/copilot-api`](https://github.com/caozhiyuan/copilot-api) | Copilot, codex, third-party APIs | reverse-engineered HTTP; Chat Completions + Responses + Anthropic Messages; Electron desktop app | very active; ~1.1k★ |
 | [`icebear0828/codex-proxy`](https://github.com/icebear0828/codex-proxy) | codex | ChatGPT backend API with the OAuth token; OpenAI/Anthropic/Gemini protocols; non-commercial license | very active; ~1.9k★ |
 | [`rezrov/copilot-proxy`](https://github.com/rezrov/copilot-proxy) | Copilot | the official Copilot SDK (Node); client-owned tool loop; proposed in [copilot-sdk discussion #218](https://github.com/github/copilot-sdk/discussions/218), unanswered by GitHub staff | active again since 2026-11; ~14★ |
+| [`neerazz/hermes-antigravity-oauth`](https://github.com/neerazz/hermes-antigravity-oauth) | Antigravity | Hermes Agent provider plugin driving the official `agy` in print mode (stream-json); hands agy's native tool calls back to Hermes; MIT | active (pushed 2026-11-16, checked 2026-12-05); ~160★. Source of agentry's `agy usage` readout and auto-update switch |
 | [`hotchpotch/openai-api-server-via-codex`](https://github.com/hotchpotch/openai-api-server-via-codex) | codex | Go server on the codex login token; PyPI/binaries | active; ~100★ |
 | [`wende/claude-max-api-proxy`](https://github.com/wende/claude-max-api-proxy) | Claude Code | spawns `claude -p` per request; OpenClaw integration | quiet since 2026-08; ~160★ |
 | [`theblixguy/copilot-sdk-proxy`](https://github.com/theblixguy/copilot-sdk-proxy) | Copilot | the **official Copilot SDK** (TypeScript); Chat Completions + Anthropic + Responses; npm; the core of [`xcode-copilot-server`](https://github.com/theblixguy/xcode-copilot-server) | quiet since 2026-07; ~10★ |

@@ -2614,6 +2614,15 @@ class AgyACPBackend(Backend):
             if cand.is_file():
                 exe = str(cand)
         exe = exe or agy_path
+        # Every agy start may spawn its background updater (a console window
+        # flash on Windows: hermes-antigravity-oauth issue #2). agy reads this
+        # case-sensitively; only "true" disables it.
+        env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
+        self._exe = exe
+        self._env = env
+        self._plan = None             # [(group, window, left %, reset dt|None)] from `agy usage`
+        self._plan_at = 0.0           # monotonic time of the last refresh attempt
+        self._plan_busy = False
         cmd = [exe, "acp", "--disable-telemetry", "--gemini-dir", self.gemini_dir_name]
         _log(f"agy spawn: {' '.join(cmd)}  (auth={auth}, cwd={self.cwd})")
         self.proc = subprocess.Popen(
@@ -3133,17 +3142,125 @@ class AgyACPBackend(Backend):
         return (f"  tokens in={u.get('inputTokens', 0)} (cached {u.get('cachedReadTokens', 0)}) "
                 f"out={u.get('outputTokens', 0)} thought={u.get('thoughtTokens', 0)}")
 
+    # `agy usage` is cheap (~3 s, no model turn) but spawns a process.
+    PLAN_TTL = 300.0
+    PLAN_TIMEOUT_S = 15.0
+
     def quota_status(self):
-        """agy reports tokens per turn and nothing about plan quota over ACP.
-        api-key turns bill per token on the Gemini API; images are not in
-        these counts."""
+        """ACP reports tokens per turn and nothing about plan quota. In oauth
+        mode the plan windows come from `agy usage --json` on a TTL (see
+        _fetch_plan_usage). api-key turns bill per token on the Gemini API,
+        which has no plan to show. Images are not in the token counts."""
+        parts = []
+        if self.auth == "oauth":
+            self._maybe_refresh_plan()
+            parts += self._plan_parts()
         r = self._run_tokens
-        if not r["turns"]:
+        if r["turns"]:
+            billing = "Gemini API per token" if self.auth == "api-key" else "Google AI plan quota"
+            parts.append(f"this run {r['turns']} turns, in={r['in']} "
+                         f"(cached {r['cached']}) out={r['out']} thought={r['thought']} "
+                         f"({billing}; images excluded)")
+        if not parts:
             return None
-        billing = "Gemini API per token" if self.auth == "api-key" else "Google AI plan quota"
-        return (f"agy usage | this run {r['turns']} turns, in={r['in']} "
-                f"(cached {r['cached']}) out={r['out']} thought={r['thought']} "
-                f"({billing}; images excluded)")
+        return ("agy plan | " if self._plan else "agy usage | ") + " | ".join(parts)
+
+    def _maybe_refresh_plan(self):
+        if self._plan_busy or (self._plan_at and
+                               time.monotonic() - self._plan_at < self.PLAN_TTL):
+            return
+        self._plan_busy = True
+        threading.Thread(target=self._refresh_plan, daemon=True,
+                         name="agy-plan-usage").start()
+
+    def _refresh_plan(self):
+        """Best effort: on failure the last known windows stay."""
+        try:
+            windows = self._fetch_plan_usage()
+            if windows:
+                self._plan = windows
+        except Exception as e:
+            _log(f"agy: plan usage refresh failed (keeping last known value): {e}")
+        finally:
+            self._plan_at = time.monotonic()
+            self._plan_busy = False
+
+    def _fetch_plan_usage(self):
+        """Quota windows from `agy usage --json` (agy >= 1.5.22), answered
+        from the signed-in session without a conversation. Do NOT use
+        `agy -p /usage` instead: on 1.5.25 print mode sends it to the model
+        as a prompt (TODONT.md). The subcommand takes no --gemini-dir; it
+        reads the machine's agy login (Windows Credential Manager target
+        gemini:antigravity), which is the account oauth mode runs on."""
+        r = subprocess.run([self._exe, "usage", "--json"], cwd=self.cwd, env=self._env,
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace",
+                           timeout=self.PLAN_TIMEOUT_S)
+        if r.returncode != 0:
+            _log(f"agy: `agy usage` exited {r.returncode}: {(r.stderr or '').strip()[:200]}")
+            return None
+        return self._parse_plan_usage(r.stdout)
+
+    @staticmethod
+    def _parse_plan_usage(stdout):
+        """[(group, window, left %, reset datetime|None)], or None unless the
+        output is a genuine usage command response. num_turns != 0 means agy
+        ran a model turn instead of the command. Buckets without a numeric
+        remaining_fraction are skipped, never zero-filled; agy reports an
+        untouched bucket's reset_time as the Unix epoch, which becomes None.
+        Shape follows hermes-antigravity-oauth usage.py, checked on 1.5.25."""
+        try:
+            body = json.loads(stdout)
+        except (ValueError, TypeError):
+            return None
+        if not isinstance(body, dict) or body.get("status") != "SUCCESS" \
+                or body.get("num_turns") != 0:
+            return None
+        command = body.get("command")
+        if not isinstance(command, dict) or command.get("name") != "usage" \
+                or not isinstance(command.get("data"), dict):
+            return None
+        windows = []
+        for group in command["data"].get("groups") or []:
+            if not isinstance(group, dict):
+                continue
+            words = str(group.get("name") or "").split()
+            if words and words[-1].lower() == "models":
+                words = words[:-1]
+            label = " ".join(words).replace(" and ", "/") or "?"
+            for bucket in group.get("buckets") or []:
+                if not isinstance(bucket, dict):
+                    continue
+                rem = bucket.get("remaining_fraction")
+                if isinstance(rem, bool) or not isinstance(rem, (int, float)):
+                    continue
+                left = round(min(1.0, max(0.0, float(rem))) * 100)
+                reset = None
+                try:
+                    reset = datetime.datetime.fromisoformat(
+                        str(bucket.get("reset_time")).replace("Z", "+00:00"))
+                    if reset.tzinfo is None:
+                        reset = reset.replace(tzinfo=datetime.timezone.utc)
+                    if reset.year < 2000:
+                        reset = None
+                except ValueError:
+                    reset = None
+                window = str(bucket.get("window") or bucket.get("id") or "?")
+                windows.append((label, window, left, reset))
+        return windows or None
+
+    def _plan_parts(self):
+        """Codex-style segments, 'Gemini 5h 98% left (resets 05 Dec 13:59)'.
+        An untouched bucket (100% left, no reset) is noise and is skipped."""
+        parts = []
+        for label, window, left, reset in self._plan or []:
+            if left == 100 and reset is None:
+                continue
+            seg = f"{label} {window} {left}% left"
+            if reset:
+                seg += f" (resets {reset.astimezone().strftime('%d %b %H:%M')})"
+            parts.append(seg)
+        return parts
 
     def is_alive(self):
         return self.proc.poll() is None

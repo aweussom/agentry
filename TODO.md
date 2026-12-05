@@ -329,6 +329,20 @@
       generic failure. Also from there: a running `agy acp` keeps the
       account it started with and writes that account's renewed token back
       over a later sign-in switch, so restart the worker after a switch.
+      Caution (hermes-antigravity-oauth #27): `RESOURCE_EXHAUSTED (429)`
+      also arrives after 2-3 minutes while quota remains, refused on
+      Google's side. Key on "Individual quota reached" / "Resets in", not on
+      429 alone, and the oauth plan windows (`agy usage`) can confirm.
+- [ ] (agy) Check whether the per-auth gemini dir really isolates the
+      login. On Windows agy keeps its OAuth login in Credential Manager
+      (`gemini:antigravity`, machine-wide, seen 2026-12-05), not in the
+      gemini dir, so an api-key worker whose key fails might still fall back
+      to the personal login. One probe with a bogus key: refusal is good, an
+      answer means api-key mode can silently bill the Google AI plan.
+- [x] (agy) Plan quota readout in oauth mode (2026-12-05): `agy usage --json`
+      on a 5-minute TTL, parsed after hermes-antigravity-oauth `usage.py`;
+      plus `AGY_CLI_DISABLE_AUTO_UPDATE=true` for the child (their issue #2).
+      Live fetch checked on agy 1.5.25; not yet seen in a running agentry.
 
 ## Research / evaluation
 
