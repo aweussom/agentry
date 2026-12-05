@@ -382,7 +382,7 @@
       not visibly dent the quota.
       Not yet probed: an MCP server over HTTP (initialize advertised no
       mcpCapabilities), calls longer than a minute, and Hermes itself.
-      Hermes side, read 2026-12-05 (clones in D:\develweussom\python:
+      Hermes side, read 2026-12-05 (clones in D:\devel\aweussom\python:
       hermes-agent 081854ff, hermes-antigravity-oauth e4d0752):
       - A model provider is a `ProviderProfile` registered from
         `$HERMES_HOME/plugins/model-providers/<name>/__init__.py` (plus
