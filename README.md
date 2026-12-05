@@ -72,7 +72,7 @@ class in `backends.py`.
 | `codex` | `codex app-server` (persistent JSON-RPC stdio) | ChatGPT Go $8 / Plus $20; Codex credits per token, `luna` 25× cheaper than `sol` | codex's own configured model @ `low` |
 | `claude` | persistent `claude -p` stream-JSON, conversation cleared per request | Claude subscription (premium) | `claude-sonnet-4-6` |
 | `grok` | `grok agent stdio` ([Grok Build](https://github.com/xai-org/grok-build), Agent Client Protocol over stdio) | SuperGrok / X Premium+ subscription via `grok login`; no quota readout in the CLI | `grok-4.7` @ `high` |
-| `agy` | `agy acp` ([Antigravity CLI](https://antigravity.google/docs/cli/acp/), Agent Client Protocol over stdio) | Gemini API key, per token (default); personal Google AI Pro/Ultra login only on opt-in, see below | agy's own pick @ `low` |
+| `agy` | `agy acp` ([Antigravity CLI](https://antigravity.google/docs/cli/acp/), Agent Client Protocol over stdio) | Gemini API key, per token (default); personal Google AI Pro/Ultra login only on opt-in, see below | `gemini-4-neon` @ `low` |
 
 All five backends reuse a runtime process. Claude clears its conversation
 before every subsequent request, preserving independent tasks without paying
@@ -144,11 +144,17 @@ Auth is chosen with `--agy-auth`, never inherited:
   warning at start. Log in once with
   `agy acp --gemini-dir .gemini-agentry-oauth --login`.
 
-The model list depends on the auth. On 2026-11-16 the API key offered seven
-Gemini bases. The AI Pro login offered `claude-opus-5-5`,
-`claude-sonnet-5-5`, `gemini-3.8-flash`, `gemini-4-argon` (agy's default),
-`gemini-4-hydrogen`, `gemini-pro-orchestrator-g1-pro` and `gpt-oss-120b`.
-Chat on argon and sonnet and one image generation worked on that login. The
+The model list depends on the auth and moves. On 2026-12-05 (agy 1.5.25) the
+API key offered Gemini 4 Neon, Carbon, Hydrogen and Argon plus 3.8/3.7/3.6
+Flash and 3.1 Pro (agy's own default there). The AI Pro login offered
+`gemini-4-neon` (agy's default), `gemini-4-carbon`, `gemini-4-hydrogen`,
+`claude-opus-5-5`, `claude-sonnet-5-5` and `gemini-pro-orchestrator*`, but
+no 3.x Flash. The launchers pin `gemini-4-neon`, which both auths have.
+Google's own guide ranks the Gemini 4 models as Hydrogen (fast, cheap;
+$1.50/$7.50 per M on the API), Neon (complex interactive work; $3/$15) and
+Carbon (long, deliberate work; $4/$20); Argon is being retired into Carbon.
+On 2026-11-16 chat on argon and sonnet and one image generation worked on
+the login; on 2026-12-05 a chat turn on neon did. The
 Claude models take low, medium and high. ACP itself carries only per-turn
 token counts. In `oauth` mode the console keepalive also shows the plan's
 5-hour and weekly windows per model group from `agy usage --json` (agy

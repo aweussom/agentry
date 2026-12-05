@@ -46,6 +46,12 @@ Set-Location -LiteralPath $PSScriptRoot
 # tier ($0.20/M input, ~10x below terra), benchmarked 2026-08; codex follows
 # its own configured model (last selected in the codex TUI) unless overridden.
 if (-not $Model -and $Backend -eq "copilot") { $Model = "gpt-5.6-luna" }
+# agy pins gemini-4-neon: agy's own pick on an API key is gemini-3.1-pro,
+# which is not good enough to use, and Google lists it only as a model
+# to upgrade from, with Neon as the target. Neon is the mid tier ($3/$15
+# per M on the API, 2026-12); Carbon ($4/$20) is the top, Hydrogen
+# ($1.50/$7.50) the cheap one.
+if (-not $Model -and $Backend -eq "agy") { $Model = "gemini-4-neon" }
 # Effort default is per backend: low everywhere except grok, whose models are
 # weak enough that high (the CLI's own default) is the sensible floor.
 if (-not $ReasoningEffort) { $ReasoningEffort = if ($Backend -eq "grok") { "high" } else { "low" } }

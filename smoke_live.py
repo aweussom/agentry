@@ -76,7 +76,7 @@ LAUNCH_ARGS = {
     "codex": ["--reasoning-effort", "low"],
     "claude": ["--reasoning-effort", "low"],
     "grok": ["--reasoning-effort", "high"],
-    "agy": ["--reasoning-effort", "low"],
+    "agy": ["--model", "gemini-4-neon", "--reasoning-effort", "low"],
 }
 WIN = os.name == "nt"
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if WIN else 0

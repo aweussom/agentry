@@ -24,7 +24,8 @@ Usage: ./start.sh [options]
                           codex default: whatever codex itself is
                           configured for (last TUI selection);
                           claude default: claude-sonnet-4-6;
-                          grok default: grok-4.7)
+                          grok default: grok-4.7;
+                          agy default: gemini-4-neon)
   --reasoning-effort X    none|minimal|low|medium|high|xhigh|max|ultra
                           (default: low, grok: high; what applies is
                           per model; not yet forwarded to claude)
@@ -60,6 +61,12 @@ cd "$(dirname "$(readlink -f "$0")")"
 # tier ($0.20/M input, ~10x below terra), benchmarked 2026-08; codex follows
 # its own configured model (last selected in the codex TUI) unless overridden.
 if [[ -z "$MODEL" && "$BACKEND" == "copilot" ]]; then MODEL="gpt-5.6-luna"; fi
+# agy pins gemini-4-neon: agy's own pick on an API key is gemini-3.1-pro,
+# which is not good enough to use, and Google lists it only as a model
+# to upgrade from, with Neon as the target. Neon is the mid tier ($3/$15
+# per M on the API, 2026-12); Carbon ($4/$20) is the top, Hydrogen
+# ($1.50/$7.50) the cheap one.
+if [[ -z "$MODEL" && "$BACKEND" == "agy" ]]; then MODEL="gemini-4-neon"; fi
 # Effort default is per backend: low everywhere except grok, whose models are
 # weak enough that high (the CLI's own default) is the sensible floor.
 if [[ -z "$REASONING_EFFORT" ]]; then
