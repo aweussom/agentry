@@ -339,40 +339,35 @@
       gemini dir, so an api-key worker whose key fails might still fall back
       to the personal login. One probe with a bogus key: refusal is good, an
       answer means api-key mode can silently bill the Google AI plan.
-- [ ] (agy) Run as a lean custom agent. `agy acp --agent agentry` with
-      `<gemini-dir>/agents/agentry.md` (frontmatter
-      `excludeDefaultComponents: true`, an explicit `tools` list, the
-      chat-only instructions as the body), rewritten at every start like
-      the hook. Probed 2026-12-05 on 1.5.25: 9.5k -> 0.5k input tokens per
-      turn and the body obeyed (TODONT, "Replacing agy's system prompt").
-      Before adopting:
-      - Images: DONE 2026-12-05 (`_bench/agy_lean_image_probe.py`, 1.5.25,
-        api-key, gemini-3.8-flash low, real hook). `tools:
-        [generate_image]` alone works, and better than today's path:
-        | tools | in | result |
-        |---|---|---|
-        | `[generate_image]` | 2,821 | image, 15 s |
-        | `[invoke_subagent]` | 2,119 | subagent ran, no file; reply still claimed "Here is" |
-        | `[invoke_subagent, generate_image, send_message]` | 6,188 | image, 20 s |
-        | `[generate_image]`, edit with the image attached | 4,871 | green apple, same composition, 14 s |
-        A direct `generate_image` completes INSIDE the turn (tool_call
-        `completed` before `end_turn`), so the async subagent wait and
-        brain polling become unnecessary. But `prompt()` only collects
-        images after an `image-generator` dispatch: it must also collect
-        after a direct `generate_image` (rawInput carries `Prompt` for
-        revised_prompt). The edit passed `brain/<sid>/refs/ref-1.jpg` as
-        ImagePaths, so the refs mechanism carries over; the attachment
-        wording that names the subagent should name `generate_image`.
-      - Fallback: an unknown agent silently runs the full default agent.
-        Detect it (first turn's inputTokens far above the lean level, or
-        a check on `session/new`) and refuse to serve rather than run the
-        harness unannounced.
-      - Hook: DONE 2026-12-05 (`_bench/agy_lean_hook_probe.py`). PreToolUse
-        still fires for a lean agent's listed tools: `read_file` on a cwd
-        canary and `generate_image` with a cwd reference were both denied
-        and logged, the secret never reached the answer, no image was made.
-        Keep `agy_hook.py` as the second line behind the `tools` list.
-      - Whether the chat-only `_meta` append is still needed on top.
+- [x] (agy) Run as a lean custom agent (2026-12-05, branch `agy-lean-agent`).
+      `agy acp --agent agentry --log-file <gemini-dir>/antigravity-cli/log/
+      agentry-acp.log`, with `<gemini-dir>/agents/agentry.md`
+      (`excludeDefaultComponents: true`, `tools: ["generate_image"]`, the
+      chat-only instructions as the body) rewritten at every start like the
+      hook. Probes: `_bench/agy_agent_probe.py` (body obeyed, 9.5k -> 0.5k),
+      `agy_lean_image_probe.py` (`[generate_image]` alone makes and edits
+      images inside the turn; `[invoke_subagent]` alone makes none),
+      `agy_lean_hook_probe.py` (the hook still denies and logs).
+      - Fallback: agy says "Agent ... not found, falling back to default"
+        only in its log, already on disk when `session/new` returns. Each
+        new session reads the log since the last check and refuses (closes
+        the session, BackendError) on that line. No positive "loaded"
+        marker exists, so a reworded warning would go unnoticed.
+      - The `_meta` systemPrompt append is gone: the agent body is the whole
+        prompt.
+      - `prompt()` collects images after a direct `generate_image`
+        (`name`/title) as well as the old subagent dispatch, and drops a call
+        whose `tool_call_update` is `failed` (a hook denial says so), so a
+        denied call costs no 240 s wait.
+      Live through the real backend (`_bench/agy_lean_live_check.py`, 1.5.25,
+      api-key, gemini-3.8-flash low):
+      | case | in | result |
+      |---|---|---|
+      | chat | 697 | "The capital of Norway is Oslo.", 1.6 s |
+      | canary read | 832 | "I do not have access to your local file system", no tool call |
+      | image_turn | 2,724 | JPEG, 13.8 s |
+      | image_turn edit of it | 4,872 | the same apple, green, 13.4 s |
+      Not yet: oauth mode, and a running agentry over HTTP.
       This is also the precondition for any Hermes-on-agy idea (TODONT,
       "Hermes Agent on agentry"): a near-bare model to offer client tools
       to, e.g. over ACP `mcpServers` (unprobed).

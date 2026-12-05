@@ -373,4 +373,5 @@ exactly and the harness prompt was gone (~95% fewer input tokens). An
 unknown agent name is NOT an error in `agy acp`: it silently runs the full
 default agent. Asking the model to repeat its instructions gets "I cannot
 share the system instructions", so test the body by behaviour, not
-recitation. Adoption is a TODO item.
+recitation. Adopted on branch `agy-lean-agent` (TODO, "Run as a lean
+custom agent"); the `_meta` append is dropped there.

@@ -2529,18 +2529,28 @@ class AgyACPBackend(Backend):
     an OAuth login; and agentry's lockdown hook must never land in the
     ~/.gemini the user's interactive agy reads.
 
-    Tool lockdown is a PreToolUse hook (agy_hook.py) in that dir's
+    The process runs a lean custom agent (`--agent agentry`, written to
+    <gemini-dir>/agents/agentry.md at every start): excludeDefaultComponents
+    drops agy's ~9.4k-token harness prompt (515 input tokens for a short chat
+    turn instead of 9,518 on 1.5.25) and its only tool is generate_image.
+    agy silently falls back to the full default agent when it cannot find
+    the named one; it says so only in its log, so agy runs with our own
+    --log-file and the first session/new checks it and refuses to serve.
+
+    Tool lockdown is still a PreToolUse hook (agy_hook.py) in that dir's
     config/hooks.json: deny everything but the image path. agy fails CLOSED
-    on a missing, slow or garbage hook (probed). Without the hook agy reads
-    files in the cwd without asking; ACP permission requests never arrive.
+    on a missing, slow or garbage hook (probed); it fires for the lean
+    agent's tools too (probed 1.5.25). Without the hook agy reads files in
+    the cwd without asking; ACP permission requests never arrive.
 
     Images: input rides the ACP prompt (`promptCapabilities.image: true`);
-    agy stores uploads under brain/<session>/.user_uploaded/. Output comes
-    from an ASYNC subagent (`invoke_subagent` TypeName image-generator ->
-    `generate_image`): the turn ends before the file exists and ACP never
-    reports it. So after a turn that dispatched the subagent, we watch
-    brain/<session>/ for a new image file. Generated images and sessions stay
-    on disk under the gemini dir, like grok's.
+    agy stores uploads under brain/<session>/.user_uploaded/. The lean agent
+    calls generate_image itself and the file is written before the turn
+    ends; the full agent dispatched an ASYNC image-generator subagent whose
+    file appeared after it. Either way, after a turn with an image call we
+    collect the new file from brain/<session>/ (waiting if need be).
+    Generated images and sessions stay on disk under the gemini dir, like
+    grok's.
     """
 
     # agy's own default model when none is pinned is whatever session/new
@@ -2550,18 +2560,21 @@ class AgyACPBackend(Backend):
     EFFORT_MAP = {"none": "low", "minimal": "low", "ultra": "max"}
     EFFORT_LADDER = ["low", "medium", "high", "xhigh", "max"]
     AUTH_METHODS = {"api-key": "gemini-api-key", "oauth": "oauth-personal"}
-    # Same chat-only contract as codex; image generation is the one carve-out.
+    # The lean agent's whole system prompt. Same chat-only contract as codex;
+    # image generation is the one carve-out.
+    AGENT_NAME = "agentry"
+    AGENT_TOOLS = ["generate_image"]
     CHAT_ONLY_INSTRUCTIONS = (
         "You are a stateless question-answering assistant exposed over an HTTP "
         "chat API. Answer each user message directly and completely using only "
         "your own knowledge and the content of the message itself, including "
-        "any attached images. Your tools are disabled and every call is "
-        "refused, so do not try them. The ONE exception is image generation "
-        "through the image-generator subagent, and only when the user "
-        "explicitly asks for an image. There is no relevant codebase, "
-        "repository, or workspace. If the message asks for a specific output "
-        "format (e.g. a JSON object), return exactly that and nothing else."
+        "any attached images. Your one tool is generate_image: call it only "
+        "when the user explicitly asks for an image to be made or edited. "
+        "There is no relevant codebase, repository, or workspace. If the "
+        "message asks for a specific output format (e.g. a JSON object), "
+        "return exactly that and nothing else."
     )
+    _FALLBACK_MARK = "not found, falling back to default"
     _IMAGE_MAGIC = ((b"\xff\xd8", "image/jpeg"), (b"\x89PNG", "image/png"),
                     (b"RIFF", "image/webp"))
     _IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png", ".webp")
@@ -2588,6 +2601,14 @@ class AgyACPBackend(Backend):
         self.gemini_home = Path.home() / self.gemini_dir_name
         self.brain_root = self.gemini_home / "antigravity-cli" / "brain"
         self._write_hooks()
+        self._write_agent()
+        # agy's own log, one file per start: the only place it admits that
+        # the named agent was not found.
+        self.agy_log = self.gemini_home / "antigravity-cli" / "log" / "agentry-acp.log"
+        self.agy_log.parent.mkdir(parents=True, exist_ok=True)
+        self.agy_log.unlink(missing_ok=True)
+        self._agent_checked = False
+        self._agy_log_pos = 0
 
         env = dict(os.environ)
         if auth == "api-key":
@@ -2623,7 +2644,8 @@ class AgyACPBackend(Backend):
         self._plan = None             # [(group, window, left %, reset dt|None)] from `agy usage`
         self._plan_at = 0.0           # monotonic time of the last refresh attempt
         self._plan_busy = False
-        cmd = [exe, "acp", "--disable-telemetry", "--gemini-dir", self.gemini_dir_name]
+        cmd = [exe, "acp", "--disable-telemetry", "--gemini-dir", self.gemini_dir_name,
+               "--agent", self.AGENT_NAME, "--log-file", str(self.agy_log)]
         _log(f"agy spawn: {' '.join(cmd)}  (auth={auth}, cwd={self.cwd})")
         self.proc = subprocess.Popen(
             cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -2686,6 +2708,43 @@ class AgyACPBackend(Backend):
         hooks_path = config_dir / "hooks.json"
         hooks_path.write_text(json.dumps(config, indent=2), encoding="utf-8")
         _log(f"agy: lockdown hook written to {hooks_path}")
+
+    def _write_agent(self):
+        """(Re)write the lean custom agent on every start. excludeDefaultComponents
+        drops agy's harness prompt; `tools` is all the model is offered (the
+        hook still checks every call)."""
+        agents_dir = self.gemini_home / "agents"
+        agents_dir.mkdir(parents=True, exist_ok=True)
+        path = agents_dir / f"{self.AGENT_NAME}.md"
+        path.write_text(
+            f"---\nname: {self.AGENT_NAME}\n"
+            "description: Lean chat-only agent for agentry's HTTP relay.\n"
+            "excludeDefaultComponents: true\n"
+            f"tools: {json.dumps(self.AGENT_TOOLS)}\n---\n"
+            f"{self.CHAT_ONLY_INSTRUCTIONS}\n", encoding="utf-8")
+        _log(f"agy: lean agent written to {path}")
+
+    def _check_agent_loaded(self):
+        """After each session/new: agy resolves the agent per session, and on
+        a miss logs a fallback to its full default agent (harness prompt,
+        every tool) and carries on silently. Refuse that session. Reads only
+        what agy logged since the last check."""
+        try:
+            with open(self.agy_log, "rb") as f:
+                f.seek(self._agy_log_pos)
+                chunk = f.read()
+        except OSError as e:
+            raise BackendError(f"agy: cannot read its log {self.agy_log} to confirm the "
+                               f"lean agent loaded: {e}")
+        self._agy_log_pos += len(chunk)
+        if self._FALLBACK_MARK.encode() in chunk:
+            raise BackendError(
+                f"agy did not load the lean agent {self.AGENT_NAME!r} "
+                f"({self.gemini_home / 'agents'}) and fell back to its full default "
+                f"agent; refusing to serve. See {self.agy_log}")
+        if not self._agent_checked:
+            self._agent_checked = True
+            _log(f"agy: lean agent {self.AGENT_NAME!r} loaded (no fallback in agy's log)")
 
     # -- plumbing (same shape as the grok backend) --
 
@@ -2857,13 +2916,17 @@ class AgyACPBackend(Backend):
         self._sess_state[sid] = want
 
     def _open_session(self, model=None, effort=None):
-        result = self._request("session/new", {
-            "cwd": self.cwd, "mcpServers": [],
-            "_meta": {"antigravity": {"systemPrompt": {"append": self.CHAT_ONLY_INSTRUCTIONS}}},
-        }, timeout=60)
+        # No _meta systemPrompt append: the lean agent's body is the prompt.
+        result = self._request("session/new", {"cwd": self.cwd, "mcpServers": []},
+                               timeout=60)
         sid = result.get("sessionId")
         if not sid:
             raise BackendError("session/new returned no sessionId")
+        try:
+            self._check_agent_loaded()
+        except BackendError:
+            self._close_session(sid)
+            raise
         current = self._record_models(result)
         self._sess_state[sid] = current
         if self._agy_default is None and current:
@@ -2922,13 +2985,14 @@ class AgyACPBackend(Backend):
         return found
 
     def _wait_for_images(self, sid, before, want):
-        """After a turn that dispatched the image subagent: wait for `want`
-        new image files in brain/<sid>/. Returns the new paths (possibly
-        fewer than wanted on timeout or cancel)."""
+        """After a turn with image calls: wait for `want` new image files in
+        brain/<sid>/ (already there for the lean agent's generate_image; the
+        full agent's async subagent wrote them later). Returns the new paths
+        (possibly fewer than wanted on timeout or cancel)."""
         t0 = time.time()
         next_beat = t0 + 15
-        _log(f"agy: waiting up to {self.IMAGE_WAIT_S}s for {want} image(s) from the "
-             f"async image subagent in brain/{sid}/")
+        _log(f"agy: collecting {want} image(s) from brain/{sid}/ "
+             f"(waiting up to {self.IMAGE_WAIT_S}s)")
         while True:
             now_files = self._brain_images(sid)
             new = [p for p in now_files if p not in before]
@@ -2993,17 +3057,17 @@ class AgyACPBackend(Backend):
         for mime, data in images or []:
             blocks.append({"type": "image", "mimeType": mime, "data": data})
         if images:
-            # The inline blocks let the model SEE the images, but the image
-            # subagent needs file paths and does not know where agy put its
-            # upload copy: live, it guessed a cwd path and the hook refused
-            # it, then generated from scratch (2026-11-16). So write our own
-            # copies inside brain/<sid>/refs/ (the hook allows that root) and
-            # name them.
+            # The inline blocks let the model SEE the images, but
+            # generate_image needs file paths and the model does not know
+            # where agy put its upload copy: live, it guessed a cwd path and
+            # the hook refused it, then generated from scratch (2026-11-16).
+            # So write our own copies inside brain/<sid>/refs/ (the hook
+            # allows that root) and name them.
             paths = self._write_refs(images, sid)
             text = (f"[The user attached {len(paths)} image(s), also saved as files: "
                     + ", ".join(paths) + ". If the user wants an image edited or made "
-                    "from them, tell the image-generator subagent to pass exactly these "
-                    "paths as ImagePaths to generate_image.]\n\n" + (text or ""))
+                    "from them, pass exactly these paths as ImagePaths to "
+                    "generate_image.]\n\n" + (text or ""))
         blocks.append({"type": "text", "text": text or ""})
         with self.turn_lock:
             want_model = model or self.default_model or self._agy_default
@@ -3020,7 +3084,7 @@ class AgyACPBackend(Backend):
             self._cancel_requested = False
             self._active_sid = sid
             self._turn_usage = None
-            image_prompts = []         # Prompt of each image-generator dispatch
+            image_calls = {}           # toolCallId -> Prompt of each image call
             images_before = self._brain_images(sid)
             t0 = time.time()
             try:
@@ -3059,20 +3123,33 @@ class AgyACPBackend(Backend):
                             yield ("reasoning", content["text"])
                     elif kind == "tool_call":
                         raw = upd.get("rawInput") or {}
-                        if raw.get("TypeName") == "image-generator":
-                            image_prompts.append(raw.get("Prompt"))
+                        call_id = upd.get("toolCallId") or f"call-{len(image_calls)}"
+                        if upd.get("name") == "generate_image" or (
+                                upd.get("title") == "Run generate_image"):
+                            # The lean agent: the file exists before the turn ends.
+                            image_calls[call_id] = raw.get("Prompt")
+                            _log("agy: generate_image called")
+                        elif raw.get("TypeName") == "image-generator":
+                            # The full agent's async subagent (not expected
+                            # once the lean agent is confirmed).
+                            image_calls[call_id] = raw.get("Prompt")
                             _log("agy: image subagent dispatched")
                         else:
                             # The hook denies it; worth knowing the model tried.
                             _log(f"agy tool attempt (hook decides): {upd.get('title')!r}")
-                # The turn is over. An image subagent outlives it: collect its file.
-                if image_prompts and not self._cancel_requested:
-                    new_paths = self._wait_for_images(sid, images_before, len(image_prompts))
+                    elif kind == "tool_call_update" and upd.get("status") == "failed":
+                        # A denied (or broken) image call makes no file; do
+                        # not wait IMAGE_WAIT_S for it.
+                        if image_calls.pop(upd.get("toolCallId"), None) is not None:
+                            _log("agy: image call failed (hook denial or tool error)")
+                # The turn is over: collect the image file(s) the calls wrote.
+                if image_calls and not self._cancel_requested:
+                    prompts = list(image_calls.values())
+                    new_paths = self._wait_for_images(sid, images_before, len(prompts))
                     if not new_paths:
-                        yield "\n[agy image error] the image subagent produced no file"
+                        yield "\n[agy image error] the image call produced no file"
                     for i, path in enumerate(new_paths):
-                        prompt_used = image_prompts[min(i, len(image_prompts) - 1)]
-                        yield self._image_tuple(path, prompt_used)
+                        yield self._image_tuple(path, prompts[min(i, len(prompts) - 1)])
             finally:
                 if self._turn_in_flight:
                     self._cancel_turn(sid)
@@ -3084,21 +3161,20 @@ class AgyACPBackend(Backend):
 
     def image_turn(self, prompt, images=None, timeout=900, model=None, effort=None):
         """One Images-API call on a throwaway session. References ride the
-        prompt as image blocks; agy saves them under .user_uploaded/ and the
-        subagent passes them to generate_image as ImagePaths (probed)."""
+        prompt as image blocks and as files under brain/<sid>/refs/, which
+        the model passes to generate_image as ImagePaths (probed 1.5.25)."""
         if images:
             # prompt() names the reference file paths ahead of this text.
-            text = (f"Edit the {len(images)} attached image(s): dispatch the "
-                    "image-generator subagent exactly once, telling it to call "
-                    "generate_image with the attached image files as ImagePaths and "
+            text = (f"Edit the {len(images)} attached image(s): call generate_image "
+                    "exactly once, with the attached image files as ImagePaths and "
                     "the complete text below as the image prompt, verbatim, including "
                     "any size requirement. Keep the composition and aspect ratio of "
                     "the first attached image unless the text says otherwise. Then "
                     "reply with one short sentence:\n\n" + prompt)
         else:
-            text = ("Dispatch the image-generator subagent exactly once, passing the "
-                    "complete text below as the image prompt, verbatim, including any "
-                    "size requirement. Then reply with one short sentence:\n\n" + prompt)
+            text = ("Call generate_image exactly once, passing the complete text "
+                    "below as the image prompt, verbatim, including any size "
+                    "requirement. Then reply with one short sentence:\n\n" + prompt)
         sid = None
         try:
             with self.turn_lock:

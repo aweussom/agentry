@@ -150,16 +150,24 @@ backends reuse runtime processes, with different conversation lifecycles.
   opt-in, warned at start; Google's terms §6 forbid third-party access).
   Each auth gets its own gemini dir: agy falls back to a saved login when
   the requested method lacks a credential, and the lockdown hook must never
-  land in the user's `~/.gemini`. In oauth mode strip `GEMINI_API_KEY`,
+  land in the user's `~/.gemini`. It runs the lean custom agent
+  `--agent agentry` (`<gemini-dir>/agents/agentry.md`, rewritten at every
+  start: `excludeDefaultComponents: true`, `tools: ["generate_image"]`, the
+  chat-only instructions as its body; no `_meta` append). agy falls back
+  to its full default agent on a missing agent and only logs it, so agy
+  runs with `--log-file` and each `session/new` checks that log and
+  refuses the session on a fallback. In oauth mode strip `GEMINI_API_KEY`,
   `GOOGLE_API_KEY` and `AGY_ADC_AUTH`. The tool restriction is the
   PreToolUse hook `agy_hook.py`, rewritten into `<gemini-dir>/config/
   hooks.json` at every start: it allows only the `image-generator`
   subagent, `generate_image` with references inside `brain/`, its
   `send_message`, and `read_file` inside `brain/`. No ACP permission request
   ever arrives, and without the hook agy reads cwd files unasked. agy fails
-  closed on a missing, slow or garbage hook (validated on 1.5.9). Images
-  come from an async subagent: after a turn that dispatched it, wait for a
-  new file in `brain/<session>/`. Attachments ride the prompt as image
+  closed on a missing, slow or garbage hook (validated on 1.5.9; still
+  fires for the lean agent's tools on 1.5.25). Images: the lean agent's
+  `generate_image` writes the file inside the turn; after a turn with an
+  image call (a `failed` update drops it), collect the new file from
+  `brain/<session>/`, waiting up to 240 s for the old async subagent. Attachments ride the prompt as image
   blocks and are also written to `brain/<session>/refs/`, named in the
   prompt, and removed when the session closes. Sessions and generated
   images stay under the gemini dir; do not delete them.

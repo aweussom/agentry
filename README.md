@@ -162,19 +162,26 @@ saved login when the requested auth has no credential, so the api-key dir
 must never hold one. It also keeps agentry's lockdown hook out of the
 `~/.gemini` your interactive agy uses.
 
+agy runs as a lean custom agent: agentry writes `agents/agentry.md` into
+that dir at every start and starts `agy acp --agent agentry`. The agent drops
+agy's own coding-harness prompt (about 9.5k input tokens a turn; a short chat
+turn now costs about 0.7k) and offers the model one tool, `generate_image`.
+agy silently runs its full default agent when it cannot find the named one;
+agentry reads agy's log after each new session and refuses to serve if that
+happened.
+
 The lockdown is a `PreToolUse` hook (`agy_hook.py`) agentry writes into that
 dir's `config/hooks.json` at every start. It denies every tool except the
-image path: the `image-generator` subagent, `generate_image`, its
+image path: `generate_image`, the `image-generator` subagent, its
 `send_message` back, and `read_file` inside agy's `brain/` dir. Without the
 hook agy read a canary file in its cwd without asking, and no ACP permission
 request ever reached the client. agy fails closed on this hook: a missing
 command, a timeout and non-JSON output all blocked the call.
 
 Attachments ride the ACP prompt as image blocks, and copies are written under
-`brain/<session>/refs/` so the image subagent has paths it may use. Images
-come from an asynchronous subagent: the turn ends before the file exists, and
-ACP never reports it. agentry waits for a new image file in
-`brain/<session>/` (up to 240 s; 10-45 s observed). Generated images and
+`brain/<session>/refs/` so `generate_image` has paths it may use. ACP never
+reports the generated file; agentry picks the new image up from
+`brain/<session>/` after the turn (about 14 s per image observed). Generated images and
 sessions stay under the gemini dir.
 
 `search_web` is denied with the rest. It is Google Search grounding, and in

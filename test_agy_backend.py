@@ -85,8 +85,13 @@ class Stdin:
 
 
 class FakeAgy:
-    def __init__(self, brain_root):
+    def __init__(self, brain_root, log_path=None):
         self.brain_root = brain_root
+        self.log_path = log_path
+        self.missing_agent = False
+        if log_path:                   # real agy creates its log at start
+            Path(log_path).parent.mkdir(parents=True, exist_ok=True)
+            Path(log_path).write_text("I1205 launcher.go] starting\n", encoding="utf-8")
         self.stdout = Pipe()
         self.stderr = Pipe()
         self.stdin = Stdin(self)
@@ -141,6 +146,10 @@ class FakeAgy:
                 self.respond(mid, {})
         elif method == "session/new":
             self.sessions += 1
+            if self.missing_agent and self.log_path:
+                with open(self.log_path, "a", encoding="utf-8") as f:
+                    f.write('W1205 session_handlers.go:91] Agent "agentry" not found, '
+                            'falling back to default\n')
             self.respond(mid, {"sessionId": f"s{self.sessions}",
                                "models": {"availableModels": MODELS,
                                           "currentModelId": "gemini-3.1-pro-low"}})
@@ -166,8 +175,28 @@ class FakeAgy:
         proc.text(sid, blocks[-1]["text"])
         proc.finish(mid)
 
+    def write_image(self, sid):
+        d = Path(self.brain_root) / sid
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "red_cube_1.jpg").write_bytes(JPEG)
+
+    def direct_image_script(self, status="completed"):
+        """The lean agent: generate_image runs inside the turn (1.5.25)."""
+        def script(proc, mid, sid, blocks):
+            call = {"toolCallId": "c1", "name": "generate_image", "kind": "other",
+                    "title": "Run generate_image",
+                    "rawInput": {"Prompt": "a red cube", "ImageName": "red_cube"}}
+            proc.update(sid, {"sessionUpdate": "tool_call", "status": "in_progress", **call})
+            if status == "completed":
+                proc.write_image(sid)
+            proc.update(sid, {"sessionUpdate": "tool_call_update", "status": status, **call})
+            proc.text(sid, "done")
+            proc.finish(mid)
+        return script
+
     def image_script(self, delay=0.3, write=True):
-        """Dispatch the image subagent, end the turn, write the file later."""
+        """The full agent: dispatch the image subagent, end the turn, write
+        the file later."""
         def script(proc, mid, sid, blocks):
             proc.update(sid, {"sessionUpdate": "tool_call", "toolCallId": "c1",
                               "title": "Run invoke_subagent", "kind": "other",
@@ -214,13 +243,15 @@ class AgyBackendTests(unittest.TestCase):
         self.commands = []
         self.env = None
         self.auth_error = None
+        self.missing_agent = False
 
         def spawn(cmd, **kw):
             self.commands.append(cmd)
             self.env = kw.get("env")
             brain = self.home / cmd[cmd.index("--gemini-dir") + 1] / "antigravity-cli" / "brain"
-            p = FakeAgy(brain)
+            p = FakeAgy(brain, cmd[cmd.index("--log-file") + 1])
             p.auth_error = self.auth_error
+            p.missing_agent = self.missing_agent
             self.procs.append(p)
             return p
 
@@ -302,9 +333,38 @@ class AgyBackendTests(unittest.TestCase):
         self.assertEqual(b.current_model(), "gemini-3.1-pro")
         set_model = self.proc.sent("session/set_model")
         self.assertEqual(set_model[-1]["params"]["modelId"], "gemini-3.1-pro-high")
-        meta = self.proc.sent("session/new")[0]["params"]["_meta"]
-        self.assertIn("Your tools are disabled",
-                      meta["antigravity"]["systemPrompt"]["append"])
+        self.assertNotIn("_meta", self.proc.sent("session/new")[0]["params"],
+                         "the lean agent's body is the prompt; no append")
+
+    # -- lean agent --
+
+    def test_lean_agent_written_and_selected(self):
+        self.make()
+        cmd = self.commands[0]
+        self.assertEqual(cmd[cmd.index("--agent") + 1], "agentry")
+        agent = (self.home / ".gemini-agentry-api-key" / "agents" / "agentry.md").read_text(
+            encoding="utf-8")
+        self.assertIn("excludeDefaultComponents: true", agent)
+        self.assertIn('tools: ["generate_image"]', agent)
+        self.assertIn("stateless question-answering assistant", agent)
+
+    def test_fallback_to_default_agent_refuses_the_session(self):
+        self.missing_agent = True
+        b = self.make()
+        with self.assertRaises(BackendError) as cm:
+            b.new_session()
+        self.assertIn("fell back to its full default agent", str(cm.exception))
+        self.assertEqual(self.proc.sent("session/close")[0]["params"]["sessionId"], "s1")
+        self.assertIsNone(b.session_id)
+
+    def test_fallback_check_reads_only_new_log_lines(self):
+        b = self.make()
+        b.new_session()
+        self.proc.missing_agent = True       # e.g. the agent file vanished mid-run
+        with self.assertRaises(BackendError):
+            b.new_session()
+        self.proc.missing_agent = False
+        b.new_session()                      # the old warning is not re-read
 
     def test_per_request_model_and_nearest_lower_effort(self):
         b = self.make()
@@ -359,6 +419,27 @@ class AgyBackendTests(unittest.TestCase):
         self.assertEqual(ref.read_bytes(), b"ABC")
         self.assertIn(str(ref).replace("\\", "/"), blocks[1]["text"])
         self.assertTrue(blocks[1]["text"].endswith("what is this"))
+
+    def test_direct_generate_image_file_is_collected(self):
+        b = self.make()
+        b.new_session()
+        b.IMAGE_WAIT_S = 0.5
+        self.proc.script = self.proc.direct_image_script()
+        out = self.collect(b.prompt("draw a red cube"))
+        imgs = [o for o in out if isinstance(o, tuple) and o[0] == "image"]
+        self.assertEqual(len(imgs), 1)
+        self.assertEqual(base64.b64decode(imgs[0][2]), JPEG)
+        self.assertEqual(imgs[0][3], "a red cube")
+
+    def test_denied_image_call_does_not_wait(self):
+        b = self.make()
+        b.new_session()
+        self.proc.script = self.proc.direct_image_script(status="failed")
+        t0 = time.time()
+        out = self.collect(b.prompt("edit some file"))
+        self.assertLess(time.time() - t0, 5, "a failed call must not start the image wait")
+        self.assertFalse(any(isinstance(o, tuple) and o[0] == "image" for o in out))
+        self.assertFalse(any("produced no file" in o for o in out if isinstance(o, str)))
 
     def test_async_image_subagent_file_is_collected(self):
         b = self.make()
