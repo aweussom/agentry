@@ -461,9 +461,31 @@
       covering approval plus tool time, or -1, and every tool eager)
       instead of `mcpServers`. Since that file is read at launch, the
       server entry must be fixed: a thin stdio shim or an HTTP `url` to
-      the plugin process, serving each request's tools dynamically (open:
-      whether agy honours `notifications/tools/list_changed`, and whether
-      an eager entry can name tools that appear later).
+      the plugin process, serving each request's tools dynamically.
+      Dynamic tool lists, probed 2026-12-05 (`_bench/agy_mcp_dynamic_probe.py`,
+      oauth, gemini-4-neon low): the config server starts with
+      [tool_alpha], then adds tool_beta and sends
+      `notifications/tools/list_changed`. agy re-lists at once in every
+      variant; whether the model can use the new tool depends only on the
+      eager entries written at launch:
+
+      | eager entries | alpha | beta, same session | beta, new session |
+      |---|---|---|---|
+      | tool_alpha, tool_beta | yes | yes | yes |
+      | tool_alpha | yes | NO TOOL | NO TOOL |
+      | `*` | NO TOOL | NO TOOL | NO TOOL |
+
+      So an eager entry may name a tool the server does not list yet, and
+      `list_changed` makes it usable mid-session; a tool without an entry
+      stays lazy (unreachable for the lean agent); there is no wildcard.
+      For the plugin: write every tool name Hermes knows at launch (its
+      registry, all toolsets) as eager; serve each request's subset via
+      tools/list plus `list_changed`, and refuse a call to a tool the
+      current request did not offer. A tool name Hermes gains later (a new
+      MCP server) means restarting agy. Not probed: whether a removed tool
+      disappears for the model. With one process shared by concurrent
+      Hermes sessions the listed set is the union anyway, so the refusal
+      is the real gate.
 - [x] (agy) Run as a lean custom agent (2026-12-05, branch `agy-lean-agent`).
       `agy acp --agent agentry --log-file <gemini-dir>/antigravity-cli/log/
       agentry-acp.log`, with `<gemini-dir>/agents/agentry.md`
