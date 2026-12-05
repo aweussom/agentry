@@ -346,9 +346,23 @@
       the hook. Probed 2026-12-05 on 1.5.25: 9.5k -> 0.5k input tokens per
       turn and the body obeyed (TODONT, "Replacing agy's system prompt").
       Before adopting:
-      - Images: find the minimal `tools` (`invoke_subagent`, the
-        `image-generator` agent, `send_message`?) that keeps image
-        generation and edits working, and what that costs in tokens.
+      - Images: DONE 2026-12-05 (`_bench/agy_lean_image_probe.py`, 1.5.25,
+        api-key, gemini-3.8-flash low, real hook). `tools:
+        [generate_image]` alone works, and better than today's path:
+        | tools | in | result |
+        |---|---|---|
+        | `[generate_image]` | 2,821 | image, 15 s |
+        | `[invoke_subagent]` | 2,119 | subagent ran, no file; reply still claimed "Here is" |
+        | `[invoke_subagent, generate_image, send_message]` | 6,188 | image, 20 s |
+        | `[generate_image]`, edit with the image attached | 4,871 | green apple, same composition, 14 s |
+        A direct `generate_image` completes INSIDE the turn (tool_call
+        `completed` before `end_turn`), so the async subagent wait and
+        brain polling become unnecessary. But `prompt()` only collects
+        images after an `image-generator` dispatch: it must also collect
+        after a direct `generate_image` (rawInput carries `Prompt` for
+        revised_prompt). The edit passed `brain/<sid>/refs/ref-1.jpg` as
+        ImagePaths, so the refs mechanism carries over; the attachment
+        wording that names the subagent should name `generate_image`.
       - Fallback: an unknown agent silently runs the full default agent.
         Detect it (first turn's inputTokens far above the lean level, or
         a check on `session/new`) and refuse to serve rather than run the
