@@ -287,3 +287,39 @@ blocked by anything, and the event arrives after agy has started the call.
 Their own issue #19: agy 1.4+ renamed the file tools and the bridge missed
 them. agentry's `agy_hook.py` denies by default and agy fails closed on a
 missing, slow or garbage hook (probed on 1.5.9).
+
+## Hermes Agent on agentry (stock, or via a provider plugin)
+
+Idea (2026-12-05, after reading neerazz/hermes-antigravity-oauth): point
+Hermes Agent at agentry, so its agent loop, memory, skills and messaging
+front ends run on any of the five subscriptions. Two routes:
+1. Stock Hermes against `/v1/chat/completions`, with agentry learning
+   `tools`, `tool_calls` and `role: "tool"` messages.
+2. An `agentry` Hermes provider plugin (an `external_process` profile, like
+   that repo's) translating Hermes' full history into agentry's
+   latest-message contract, with tools either dropped, Hermes-owned, or
+   harness-owned and approved through Hermes from agentry's hooks.
+
+**Verdict:** neither. Route 1 doesn't fit; route 2 would work but isn't
+agentry's direction.
+
+**Why not:**
+- agentry is the opposite of most proxies. They expose a raw, stateless
+  model so someone else's agent loop can drive it. agentry relays the
+  harness's own conversation (backend-held state, latest user message
+  only) and locks the harness's tools down to chat. Hermes wants the
+  first kind.
+- Route 1 means a stateless mode that resends the whole history every
+  turn (quota burn), throws away the backend conversation agentry is
+  built around, and makes the new-chat heuristic meaningless. agentry's
+  single global backend and `_chat_lock` would also serialise Hermes'
+  parallel calls. Tool calls would have to come from a text protocol
+  parsed out of answers, or per-backend native bridges, which break when
+  a vendor renames its tools (their issue #19).
+- Route 2's useful form (harness-owned tools, approved per call) inverts
+  the chat-only lockdown that every backend's design rests on.
+- agy already has a direct Hermes route: that plugin, with the same Google
+  terms §6 risk on the personal login.
+
+Re-evaluate if: agentry stops being chat-only by decision, or Hermes gains
+a provider contract for stateful backends that own their conversation.
