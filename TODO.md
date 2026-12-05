@@ -339,6 +339,26 @@
       gemini dir, so an api-key worker whose key fails might still fall back
       to the personal login. One probe with a bogus key: refusal is good, an
       answer means api-key mode can silently bill the Google AI plan.
+- [ ] (agy) Run as a lean custom agent. `agy acp --agent agentry` with
+      `<gemini-dir>/agents/agentry.md` (frontmatter
+      `excludeDefaultComponents: true`, an explicit `tools` list, the
+      chat-only instructions as the body), rewritten at every start like
+      the hook. Probed 2026-12-05 on 1.5.25: 9.5k -> 0.5k input tokens per
+      turn and the body obeyed (TODONT, "Replacing agy's system prompt").
+      Before adopting:
+      - Images: find the minimal `tools` (`invoke_subagent`, the
+        `image-generator` agent, `send_message`?) that keeps image
+        generation and edits working, and what that costs in tokens.
+      - Fallback: an unknown agent silently runs the full default agent.
+        Detect it (first turn's inputTokens far above the lean level, or
+        a check on `session/new`) and refuse to serve rather than run the
+        harness unannounced.
+      - Hook: confirm PreToolUse still fires for the tools the agent does
+        list; keep `agy_hook.py` as the second line either way.
+      - Whether the chat-only `_meta` append is still needed on top.
+      This is also the precondition for any Hermes-on-agy idea (TODONT,
+      "Hermes Agent on agentry"): a near-bare model to offer client tools
+      to, e.g. over ACP `mcpServers` (unprobed).
 - [x] (agy) Plan quota readout in oauth mode (2026-12-05): `agy usage --json`
       on a 5-minute TTL, parsed after hermes-antigravity-oauth `usage.py`;
       plus `AGY_CLI_DISABLE_AUTO_UPDATE=true` for the child (their issue #2).

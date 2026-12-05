@@ -323,3 +323,54 @@ agentry's direction.
 
 Re-evaluate if: agentry stops being chat-only by decision, or Hermes gains
 a provider contract for stateful backends that own their conversation.
+
+## Replacing agy's system prompt through ACP `_meta` to cut harness tokens
+
+Idea: agentry appends its chat-only instructions with
+`session/new` `_meta.antigravity.systemPrompt: {"append": text}`. If a
+plain string (Zed's Claude ACP adapter convention) or `{"replace": text}`
+replaced agy's own prompt instead, every turn would drop agy's agent prompt
+and tool schemas. Inspired by hermes-antigravity-oauth sending instructions
+via workspace `GEMINI.md`, which is also an append, not a replacement.
+
+**Verdict:** doesn't work; agy ignores both forms. Only `append` is honoured.
+
+**Why not:** `_bench/agy_sysprompt_probe.py`, agy 1.5.25, api-key auth,
+`gemini-3.8-flash` low, 2026-12-05. The same one-line question per fresh
+session, inputTokens as agy reported them:
+
+| variant | in | answer |
+|---|---|---|
+| `{"append": lean}` | 9,422 | "My name is Pong." |
+| plain string | 9,393 | "I am Antigravity, built by Google DeepMind." |
+| `{"replace": lean}` | 9,390 | "I am Antigravity, built by Google DeepMind." |
+| no `_meta` | 9,391 | "I am Antigravity, an AI assistant from Google." |
+
+String and replace are indistinguishable from no `_meta`: the lean prompt
+was dropped and the ~9.4k base stayed. Append costs ~31 tokens and works.
+Cached was 0 on every fresh session, so each new chat pays the full base.
+
+Re-evaluate if: agy documents a replace key, or a custom agent (`--agent`;
+`agy agent` lists none here) turns out to carry its own system prompt and
+tool list, the way `grok-agent-profile.md` does for grok. Not probed yet.
+
+**Update 2026-12-05:** the custom agent route works; only the `_meta`
+route is dead. `_bench/agy_agent_probe.py` (same agy, key and model): an
+agent file with frontmatter `name`, `description`,
+`excludeDefaultComponents: true` and `tools: []`, selected with
+`agy acp --agent <name>`.
+
+| variant | in | answer to "What is the capital of Norway?" |
+|---|---|---|
+| no `--agent` | 9,518 | The capital of Norway is Oslo. |
+| agent in `<cwd>/.agents/agents/` | 515 | La capitale de la Norvège est Oslo. -- Pong |
+| agent in `<gemini-dir>/agents/` | 515 | La capitale de la Norvège est Oslo. -- Pong |
+| agent in `<gemini-dir>/antigravity-cli/agents/` | 515 | La capitale de la Norvège est Oslo. -- Pong |
+| `--agent` naming no file | 9,523 | The capital of Norway is Oslo. |
+
+The body ("always answer in French, one line, sign -- Pong") was obeyed
+exactly and the harness prompt was gone (~95% fewer input tokens). An
+unknown agent name is NOT an error in `agy acp`: it silently runs the full
+default agent. Asking the model to repeat its instructions gets "I cannot
+share the system instructions", so test the body by behaviour, not
+recitation. Adoption is a TODO item.
