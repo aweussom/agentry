@@ -384,3 +384,26 @@ default agent. Asking the model to repeat its instructions gets "I cannot
 share the system instructions", so test the body by behaviour, not
 recitation. Adopted on branch `agy-lean-agent` (TODO, "Run as a lean
 custom agent"); the `_meta` append is dropped there.
+
+## Handing agy MCP servers through ACP `mcpServers` for long tool calls
+
+Tried 2026-12-05 for the Hermes plugin design (TODO, "Hermes provider
+plugin"), `_bench/agy_mcp_hold_probe.py`, agy 1.5.25, oauth, gemini-4-neon
+low. The plan keeps an agy MCP call open while Hermes runs the tool and
+its approval, so the call must outlive Hermes' `approvals.timeout`
+(default 300 s) plus the tool's own run time.
+
+**Verdict:** not for anything that can take over 3 minutes. Use agy's
+`<gemini-dir>/config/mcp_config.json` instead.
+
+**Why not:** a server given in ACP `session/new` `mcpServers` gets a fixed
+3-minute call timeout. A call held 900 s failed at 180 s with "MCP tool
+call to server "probe" timed out after 3m0s: context deadline exceeded",
+and the model ended the turn on that error. A `timeoutSeconds` field on
+the ACP entry is ignored (same 3m0s). The same server in `mcp_config.json`
+with `"timeoutSeconds": 400` held 300 s and the result reached the model;
+`-1` held 200 s. That file's servers are lazy (reached through a
+`call_mcp_tool` meta-tool the lean agent lacks) unless each tool is marked
+`"tools": {"<tool>": {"eager": true}}`.
+
+Re-evaluate if: ACP's `McpServer` gains a timeout field that agy honours.

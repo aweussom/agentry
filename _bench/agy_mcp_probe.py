@@ -71,6 +71,7 @@ class ProbeBackend(AgyACPBackend):
 
     permit = False
     permission_requests = []
+    server_extra_args = []          # e.g. the hold time, for agy_mcp_hold_probe.py
 
     def _write(self, msg):
         # The backend's reader answers session/request_permission with
@@ -110,7 +111,8 @@ class ProbeBackend(AgyACPBackend):
         result = self._request("session/new", {"cwd": self.cwd, "mcpServers": [{
             "name": "probe", "command": sys.executable,
             "args": [str(HERE / "agy_mcp_probe_server.py"),
-                     str(SCRATCH / "server.jsonl"), self.secret],
+                     str(SCRATCH / "server.jsonl"), self.secret,
+                     *map(str, self.server_extra_args)],
             "env": []}]}, timeout=60)
         sid = result["sessionId"]
         self._check_agent_loaded()

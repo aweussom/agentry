@@ -381,7 +381,7 @@
       Plan readout afterwards: Gemini weekly 99%, 5h 100%: these turns do
       not visibly dent the quota.
       Not yet probed: an MCP server over HTTP (initialize advertised no
-      mcpCapabilities), calls longer than a minute, and Hermes itself.
+      mcpCapabilities) and Hermes itself. Long calls: see below.
       Hermes side, read 2026-12-05 (clones in D:\devel\aweussom\python:
       hermes-agent 081854ff, hermes-antigravity-oauth e4d0752):
       - A model provider is a `ProviderProfile` registered from
@@ -423,10 +423,47 @@
          new user text or the tool results); anything else (compression,
          edited history, a fresh chat) opens a new session with the
          history flattened once.
-      Open before writing it: how long agy holds an MCP call open (human
-      approval can take minutes; 20 s worked), what agy does with a
-      session/cancel while a call is held, and whether Hermes ever sends
-      tool results out of order or partially.
+      The three open questions, answered 2026-12-05
+      (`_bench/agy_mcp_hold_probe.py`, oauth, gemini-4-neon low, 1.5.25):
+      - How long agy holds a call: 3 minutes for servers given in ACP
+        `mcpServers`, then the call fails with "MCP tool call to server
+        "probe" timed out after 3m0s: context deadline exceeded" (agy sends
+        the server `notifications/cancelled`; the model gets the error and
+        ends the turn). A 900 s hold failed at 180 s. A `timeoutSeconds`
+        field on the ACP entry is ignored (still 3m0s). Hermes'
+        `approvals.timeout` defaults to 300 s, and tools run longer still.
+        The fix is agy's own `<gemini-dir>/config/mcp_config.json`, read at
+        launch: `{"mcpServers": {"probe": {command, args, "timeoutSeconds":
+        400, "tools": {"wait_for_approval": {"eager": true}}}}}`; a 300 s
+        hold completed and the result reached the model (1,852 in), and
+        `"timeoutSeconds": -1` held 200 s (past the default), so -1 looks
+        like no limit. Without `eager` the config server's tools are lazy,
+        behind a `call_mcp_tool` meta-tool the lean agent does not have:
+        the model said the tool was missing. `tools` maps each tool name to
+        `{eager, background}`; `"tools": {"eager": true}` makes agy skip
+        the whole server ("cannot unmarshal bool", in agy's log).
+      - session/cancel while a call is held: clean. The turn ends at once
+        (`stopReason: cancelled`), the call is marked `failed`, the server
+        gets `notifications/cancelled`, and the next turn on the same
+        session answered at once (3.6 s) while the server was still
+        holding the old call. No process kill needed.
+      - Hermes' tool results (read, not run): paired to calls by
+        `tool_call_id`, so order does not matter. Before running a batch,
+        Hermes drops duplicate calls (same name and canonical JSON
+        arguments; first wins) and `delegate_task` calls above
+        `max_concurrent_children`; those get no result. It only rewrites
+        ids that collide or start `chatcmpl-tool-`. So: mint unique ids,
+        and answer any held call without a result with an error.
+        A failed `create()` that Hermes retries with the same messages
+        must open a new session: the held calls were already handed out.
+      Design changes from that: point 2 moves the server into the
+      plugin's own gemini dir's `mcp_config.json` (with `timeoutSeconds`
+      covering approval plus tool time, or -1, and every tool eager)
+      instead of `mcpServers`. Since that file is read at launch, the
+      server entry must be fixed: a thin stdio shim or an HTTP `url` to
+      the plugin process, serving each request's tools dynamically (open:
+      whether agy honours `notifications/tools/list_changed`, and whether
+      an eager entry can name tools that appear later).
 - [x] (agy) Run as a lean custom agent (2026-12-05, branch `agy-lean-agent`).
       `agy acp --agent agentry --log-file <gemini-dir>/antigravity-cli/log/
       agentry-acp.log`, with `<gemini-dir>/agents/agentry.md`
