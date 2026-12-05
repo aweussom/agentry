@@ -324,6 +324,15 @@ agentry's direction.
 Re-evaluate if: agentry stops being chat-only by decision, or Hermes gains
 a provider contract for stateful backends that own their conversation.
 
+**Update 2026-12-05:** the verdict stands for agentry, but a Hermes provider
+plugin that drives `agy acp` itself (no agentry in between) is back on the
+table as a separate project: the lean custom agent drops agy's harness
+(~0.7k instead of ~9.5k input tokens a turn), and Hermes' tools reach the
+model as an MCP server passed in `mcpServers`, gated by the hook and by an
+ACP permission request the plugin answers (probed; TODO, "A Hermes provider
+plugin"). That uses Google AI plan quota that otherwise goes unused, unlike
+the text-parsed tool calls this entry rejected.
+
 ## Replacing agy's system prompt through ACP `_meta` to cut harness tokens
 
 Idea: agentry appends its chat-only instructions with

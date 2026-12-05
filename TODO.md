@@ -339,6 +339,39 @@
       gemini dir, so an api-key worker whose key fails might still fall back
       to the personal login. One probe with a bogus key: refusal is good, an
       answer means api-key mode can silently bill the Google AI plan.
+- [ ] (agy, separate project) A Hermes provider plugin that drives
+      `agy acp` directly, to put the unused Google AI plan quota to work
+      behind Hermes' agent loop. Not part of agentry (TODONT, "Hermes Agent
+      on agentry", update 2026-12-05); it would reuse agentry's agy
+      knowledge: lean custom agent, per-auth gemini dir, lockdown hook,
+      fallback check, image collection.
+      Tool route probed 2026-12-05 (`_bench/agy_mcp_probe.py`, 1.5.25,
+      api-key, gemini-4-neon low): MCP through ACP `session/new`
+      `mcpServers` works end to end.
+      - agy starts a stdio server given as `{name, command, args, env: []}`
+        and lists its tools (it also sends `server/discover`, protocol
+        2026-07-28, then falls back to `initialize`, 2025-11-25).
+      - The model sees it as `mcp_<server>_<tool>` (`mcp_probe_secret_word`);
+        agy adds a `toolSummary` argument for the model and strips it again:
+        the server got `arguments: {}`, plus `_meta` with agy's
+        conversation id and brain dir (route calls back to the right
+        Hermes session by that).
+      - MCP tools ignore the lean agent's `tools` list: offered with
+        `tools: ["generate_image"]`, and naming `mcp_probe_secret_word` in
+        `tools` breaks session start ("tool ... not found in registry").
+      - Order per call: PreToolUse hook (sees the `mcp_...` name; agentry's
+        hook denies it, logged), then an ACP `session/request_permission`
+        with options `allow` / `deny` (allow_once / reject_once), then
+        `tools/call`. agentry answers that request "cancelled", which agy
+        reports as "user denied permission for mcp(probe/secret_word)".
+        Answered `{"outcome": "selected", "optionId": "allow"}`, the call
+        ran and the secret came back: "Today's secret word is WORD-....",
+        1,588 input tokens for the two-step turn.
+      So the plugin can serve Hermes' tools as an MCP server, gate them in
+      the hook, and route each permission request to Hermes' own approval.
+      Not yet probed: the oauth login (the point of the exercise), several
+      tools and parallel calls, a tool error, a long-running call, and an
+      MCP server over HTTP (initialize advertised no mcpCapabilities).
 - [x] (agy) Run as a lean custom agent (2026-12-05, branch `agy-lean-agent`).
       `agy acp --agent agentry --log-file <gemini-dir>/antigravity-cli/log/
       agentry-acp.log`, with `<gemini-dir>/agents/agentry.md`
