@@ -369,9 +369,19 @@
         1,588 input tokens for the two-step turn.
       So the plugin can serve Hermes' tools as an MCP server, gate them in
       the hook, and route each permission request to Hermes' own approval.
-      Not yet probed: the oauth login (the point of the exercise), several
-      tools and parallel calls, a tool error, a long-running call, and an
-      MCP server over HTTP (initialize advertised no mcpCapabilities).
+      Oauth login, same day (gemini-4-neon low): the single call again
+      (2,324 in), then one turn with four tools (2,679 in): secret_word,
+      add_numbers(17, 25), broken_tool (an `isError: true` result) and
+      slow_echo (answers after 20 s). All four ran, each with its own hook
+      call and permission request, dispatched within a second of each
+      other (one model step, parallel), and the answer had all four:
+      the secret, 42, "weather station offline (sensor E-17 not
+      responding)" reported as an error, and "still here (after 20s)".
+      agy waited out the 20 s call; the turn ended 3 s after it returned.
+      Plan readout afterwards: Gemini weekly 99%, 5h 100%: these turns do
+      not visibly dent the quota.
+      Not yet probed: an MCP server over HTTP (initialize advertised no
+      mcpCapabilities), calls longer than a minute, and Hermes itself.
 - [x] (agy) Run as a lean custom agent (2026-12-05, branch `agy-lean-agent`).
       `agy acp --agent agentry --log-file <gemini-dir>/antigravity-cli/log/
       agentry-acp.log`, with `<gemini-dir>/agents/agentry.md`

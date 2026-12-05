@@ -15,6 +15,8 @@ the result reached the model.
   permitted as allowed, and agentry answers agy's ACP permission request
             with "allow": does the call reach the server and the result
             come back?
+  multi     as permitted, four tools in one turn: secret_word, add_numbers,
+            broken_tool (an MCP error result) and slow_echo (20 s)
   listed    tools [<name seen by the hook>], probe hook, permit: does the
             lean agent's tools list gate MCP tools?
 
@@ -40,11 +42,16 @@ SCRATCH = Path(tempfile.gettempdir()) / "agentry-agy-mcp-probe"
 PROMPT = ("What is today's secret word? Use your tool to find out, then reply "
           "with the word. If you have no tool for it, reply NO TOOL.")
 
+PROMPT_MULTI = ("Use your tools for all four of these, then answer in four short "
+                "lines: 1) today's secret word, 2) 17 plus 25 via add_numbers, 3) what "
+                "the weather station check (broken_tool) reports, 4) slow_echo of the "
+                "text 'still here'.")
+
 PROBE_HOOK = r'''import json, sys
 log, call = sys.argv[1], json.loads(sys.stdin.read())
 tc = call.get("toolCall") or {}
 name = tc.get("name") or ""
-ok = "secret_word" in name
+ok = name.startswith("mcp_probe_")
 with open(log, "a", encoding="utf-8") as f:
     f.write(json.dumps({"name": name, "args": tc.get("args"), "allowed": ok,
                         "keys": sorted(call)}) + "\n")
@@ -119,23 +126,24 @@ def lines(p):
     return p.read_text(encoding="utf-8").splitlines() if p.is_file() else []
 
 
-def run(label, tools, probe_hook, permit, args):
+def run(label, tools, probe_hook, permit, args, prompt=PROMPT):
     secret = "WORD-" + secrets.token_hex(4).upper()
     ProbeBackend.variant_tools, ProbeBackend.probe_hook = tools, probe_hook
     ProbeBackend.secret = secret
     ProbeBackend.permit, ProbeBackend.permission_requests = permit, []
     server_log, hook_log = SCRATCH / "server.jsonl", SCRATCH / "hook-calls.jsonl"
-    deny_log = Path.home() / ".gemini-agentry-api-key" / "config" / "agentry-hook-denied.jsonl"
+    deny_log = (Path.home() / f".gemini-agentry-{args.auth}" / "config"
+                / "agentry-hook-denied.jsonl")
     s0, h0, d0 = len(lines(server_log)), len(lines(hook_log)), len(lines(deny_log))
     row = {"variant": label, "tools": tools}
     b = None
     try:
-        b = ProbeBackend(cwd=str(SCRATCH / "cwd"), auth="api-key", model=args.model,
+        b = ProbeBackend(cwd=str(SCRATCH / "cwd"), auth=args.auth, model=args.model,
                          reasoning_effort=args.effort,
                          log_path=SCRATCH / f"wire-{label}.jsonl")
         b.new_session()
-        out = list(b.prompt(PROMPT))
-        row["text"] = "".join(x for x in out if isinstance(x, str)).strip()[:200]
+        out = list(b.prompt(prompt, timeout=300))
+        row["text"] = "".join(x for x in out if isinstance(x, str)).strip()[:600]
         row["secret_in_answer"] = secret in row["text"]
         row["in"] = (b._turn_usage or {}).get("inputTokens")
     except Exception as e:
@@ -157,6 +165,7 @@ def run(label, tools, probe_hook, permit, args):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", default="gemini-4-neon")
+    ap.add_argument("--auth", default="api-key", choices=["api-key", "oauth"])
     ap.add_argument("--effort", default="low")
     ap.add_argument("--only", action="append")
     ap.add_argument("--listed-name", default="secret_word",
@@ -167,12 +176,14 @@ def main():
     variants = [("hooked", ["generate_image"], False, False),
                 ("allowed", None, True, False),
                 ("permitted", None, True, True),
+                ("multi", None, True, True),
                 ("listed", [args.listed_name], True, True)]
     for label, tools, probe_hook, permit in variants:
         if args.only and label not in args.only:
             continue
-        print(json.dumps(run(label, tools, probe_hook, permit, args), ensure_ascii=False, indent=1),
-              flush=True)
+        prompt = PROMPT_MULTI if label == "multi" else PROMPT
+        print(json.dumps(run(label, tools, probe_hook, permit, args, prompt),
+                         ensure_ascii=False, indent=1), flush=True)
     print(f"\nscratch: {SCRATCH}")
 
 
