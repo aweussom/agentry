@@ -233,6 +233,13 @@ Console logs currently include prompt previews; Codex/Claude wire logs can
 contain full messages and image data. Treat logs as sensitive local artifacts;
 do not claim they are redacted or include real user content in test fixtures.
 
+`logs/requests.jsonl` is the request log: one appended JSON line per `/v1/`
+request (time, client address, user agent, path, status, model, stream,
+message count, ms), kept across restarts, no prompt text. The wire/SDK logs
+are rewritten on every start and do not name the caller; this is the file to
+read when subscription use jumps. The server binds `0.0.0.0` by default on
+purpose (LAN and Tailscale clients); `client` is how they are told apart.
+
 Copilot quota uses an account baseline plus local SQLite usage since that
 baseline, with a fresh throwaway runtime every 15 minutes to bypass the
 runtime's quota cache. Preserve the distinction between account estimates,

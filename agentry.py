@@ -36,7 +36,7 @@ from pathlib import Path
 from flask import Flask, Response, jsonify, request, render_template, send_file
 from werkzeug.serving import ThreadedWSGIServer
 
-from logutil import (REQ_T0 as _REQ_T0, now as _now, log as _log,
+from logutil import (REQ_T0 as _REQ_T0, now as _now, log as _log, log_request,
                      start_keepalive, set_status_provider, set_ticker_provider)
 from backends import make_backend
 
@@ -48,6 +48,54 @@ BACKEND_MODEL = None
 REASONING_EFFORT = None
 AGY_AUTH = "api-key"
 LOG_DIR = Path(__file__).parent / "logs"
+REQUEST_LOG = LOG_DIR / "requests.jsonl"
+
+
+# --- Request log ----------------------------------------------------------
+# One JSON line per /v1/ request in logs/requests.jsonl, appended, kept
+# across restarts: who called (client address, user agent), what (path,
+# model, stream, message count), and how it went (status, ms). No prompt
+# text. /, /health and the static UI files are left out; the UI's own chat
+# calls are /v1/ requests and are logged. The server listens on every
+# interface on purpose (LAN and Tailscale clients), so the address is what
+# tells callers apart.
+
+@app.before_request
+def _request_start():
+    request.environ["agentry.t0"] = time.monotonic()
+
+
+@app.after_request
+def _request_record(resp):
+    if not request.path.startswith("/v1/"):
+        return resp
+    t0 = request.environ.get("agentry.t0", time.monotonic())
+    body = None
+    if request.mimetype != "multipart/form-data":
+        body = request.get_json(force=True, silent=True)   # cached: the handler parsed it
+    body = body if isinstance(body, dict) else {}
+    record = {
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "client": request.remote_addr,
+        "ua": (request.headers.get("User-Agent") or "")[:120],
+        "method": request.method,
+        "path": request.path,
+        "status": resp.status_code,
+        "backend": BACKEND_KIND,
+        "model": body.get("model") or BACKEND_MODEL,
+        "stream": bool(body.get("stream")),
+        "messages": len(body.get("messages") or []),
+        "bytes_in": request.content_length or 0,
+    }
+
+    def finish():
+        # Runs when the response is closed: for a stream that is the end of
+        # the turn, so ms is the whole turn, not the time to the headers.
+        record["ms"] = round((time.monotonic() - t0) * 1000)
+        log_request(REQUEST_LOG, record)
+
+    resp.call_on_close(finish)
+    return resp
 
 
 # --- Module-level backend state -----------------------------------------

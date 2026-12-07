@@ -18,6 +18,7 @@ Console behaviour:
   is suppressed entirely; only permanent lines are written.
 """
 import datetime
+import json
 import sys
 import threading
 import time
@@ -42,6 +43,25 @@ def now():
 
 def _stamp():
     return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+_request_log_lock = threading.Lock()
+
+
+def log_request(path, record):
+    """Append one HTTP request to the request log as a JSON line.
+    Why: the backend wire/SDK logs are rewritten on every start and do not
+    name the caller, so when copilot use rose to ~5x normal (2026-12-07) there
+    was no way to tell which client spent it. This file is append-only and
+    survives restarts. In: path, the .jsonl file; record, a JSON-able dict
+    (agentry.py builds it: time, client address, path, status, model, ms).
+    Out: nothing. Never raises: a failed log write must not fail a request."""
+    try:
+        line = json.dumps(record, ensure_ascii=False)
+        with _request_log_lock, open(path, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except Exception as e:
+        log(f"request log write failed: {e}")
 
 
 def set_status_provider(fn):
